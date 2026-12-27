@@ -5,6 +5,7 @@
 #include "Ext2Mgr.h"
 #include "Ext2MgrDlg.h"
 #include "Splash.h"
+#include "CheckVolume.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -218,6 +219,14 @@ ManagerStartService(VOID *arg)
 BOOL CExt2MgrApp::InitInstance()
 {
 	AfxEnableControlContainer();
+
+    /* only check the drive, also when the manager is running already */
+    if (__argc == 3 && (__argv[1][0] == '/' || __argv[1][0] == '-') &&
+        _stricmp(&__argv[1][1], "check") == 0 &&
+        isalpha((UCHAR)__argv[2][0]) && __argv[2][1] == ':') {
+        Ext2CheckDrive(__argv[2][0]);
+        return FALSE;
+    }
 
     HWND hWnd = ::FindWindow(NULL, "Ext2 Volume Manager");
     if (hWnd) {

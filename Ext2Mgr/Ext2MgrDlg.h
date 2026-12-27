@@ -162,6 +162,7 @@ protected:
 	afx_msg void OnChangeProperty();
 	afx_msg void OnRefresh();
 	afx_msg void OnFormat();
+	afx_msg void OnCheckVolume();
 	afx_msg void OnService();
 	virtual void OnCancel();
 	afx_msg void OnAbout();
