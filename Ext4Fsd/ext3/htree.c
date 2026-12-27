@@ -970,6 +970,8 @@ static struct dx_frame *
         goto fail;
     }
     hinfo->hash_version = root->info.hash_version;
+    if (hinfo->hash_version <= DX_HASH_TEA)
+        hinfo->hash_version += EXT3_SB(dir->i_sb)->s_hash_unsigned;
     hinfo->seed = EXT3_SB(dir->i_sb)->s_hash_seed;
     if (dentry)
         ext3_dirhash(dentry->d_name.name, dentry->d_name.len, hinfo);
@@ -1232,6 +1234,8 @@ int ext3_htree_fill_tree(struct ext2_icb *icb, struct file *dir_file,
     dir = dir_file->f_dentry->d_inode;
     if (!(EXT3_I(dir)->i_flags & EXT3_INDEX_FL)) {
         hinfo.hash_version = EXT3_SB(dir->i_sb)->s_def_hash_version;
+        if (hinfo.hash_version <= DX_HASH_TEA)
+            hinfo.hash_version += EXT3_SB(dir->i_sb)->s_hash_unsigned;
         hinfo.seed = EXT3_SB(dir->i_sb)->s_hash_seed;
         count = htree_dirblock_to_tree(icb, dir_file, dir, 0, &hinfo,
                                        start_hash, start_minor_hash);
@@ -1871,6 +1875,8 @@ int make_indexed_dir(struct ext2_icb *icb, struct dentry *dentry,
 
     /* Initialize as for dx_probe */
     hinfo.hash_version = root->info.hash_version;
+    if (hinfo.hash_version <= DX_HASH_TEA)
+        hinfo.hash_version += EXT3_SB(dir->i_sb)->s_hash_unsigned;
     hinfo.seed = EXT3_SB(dir->i_sb)->s_hash_seed;
     ext3_dirhash(name, namelen, &hinfo);
     frame = frames;

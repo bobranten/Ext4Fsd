@@ -2574,6 +2574,16 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
         Vcb->sbi.s_def_hash_version = sb->s_def_hash_version;
 
+        /*
+         * The directory hash treats the characters of a name as signed or
+         * unsigned depending on the machine that created the filesystem.
+         */
+        if (IsFlagOn(sb->s_flags, EXT2_FLAGS_UNSIGNED_HASH)) {
+            Vcb->sbi.s_hash_unsigned = 3;
+        } else {
+            Vcb->sbi.s_hash_unsigned = 0;
+        }
+
         if (le32_to_cpu(sb->s_rev_level) == EXT3_GOOD_OLD_REV &&
                 (EXT3_HAS_COMPAT_FEATURE(&Vcb->sb, ~0U) ||
                  EXT3_HAS_RO_COMPAT_FEATURE(&Vcb->sb, ~0U) ||

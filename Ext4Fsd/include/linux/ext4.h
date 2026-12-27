@@ -1446,6 +1446,7 @@ struct ext4_sb_info {
 
     __u32 s_hash_seed[4];
     int s_def_hash_version;
+    int s_hash_unsigned;	/* 3 if hash should be unsigned, 0 if not */
     __le32	s_csum_seed;	/* crc32c(uuid) if csum_seed set */
 };
 
