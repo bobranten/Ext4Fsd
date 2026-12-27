@@ -1201,6 +1201,7 @@ Ext2BuildExtents(
     ULONG       Total = 0;
 
     LONGLONG    Lba = 0;
+    LONGLONG    Remain = 0;
     NTSTATUS    Status = STATUS_SUCCESS;
 
     PEXT2_EXTENT  Extent = NULL;
@@ -1284,9 +1285,11 @@ Ext2BuildExtents(
 
         /* calculate i/o extent */
         Lba = ((LONGLONG)Block << BLOCK_BITS) + Offset - ((LONGLONG)Start << BLOCK_BITS);
-        Length = (ULONG)(((LONGLONG)(Start + Mapped) << BLOCK_BITS) - Offset);
-        if (Length > Size) {
+        Remain = (((LONGLONG)Start + Mapped) << BLOCK_BITS) - Offset;
+        if (Remain > Size) {
             Length = Size;
+        } else {
+            Length = (ULONG)Remain;
         }
 
         if (0 == Length) {
