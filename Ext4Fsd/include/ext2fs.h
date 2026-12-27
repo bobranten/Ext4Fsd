@@ -522,6 +522,9 @@ typedef struct _EXT2_GLOBAL {
     EXT2_REAPER                 McbReaper;
     EXT2_REAPER                 bhReaper;
 
+    /* Thread writing the metadata of the volumes regularly */
+    EXT2_REAPER                 Flusher;
+
     /* Look Aside table of IRP_CONTEXT, FCB, MCB, CCB */
     NPAGED_LOOKASIDE_LIST       Ext2IrpContextLookasideList;
     NPAGED_LOOKASIDE_LIST       Ext2FcbLookasideList;
@@ -629,6 +632,11 @@ typedef struct _EXT2_VCB {
     // Resource for metadata (block)
     ERESOURCE                   MetaBlock;
 
+    // Held shared while a metadata block is pinned without being in
+    // bd.bd_bh_root, held exclusive while the metadata is being flushed.
+    // Must be acquired before sbi.s_gd_lock and bd.bd_bh_lock.
+    ERESOURCE                   BhPinLock;
+
     // Resource for Mcb (Meta data control block)
     ERESOURCE                   McbLock;
 
@@ -718,6 +726,9 @@ typedef struct _EXT2_VCB {
     // Flags for the volume
     ULONG                       Flags;
 
+    // Metadata was modified since the last Ext2FlushVcb
+    LONG                        MetadataDirty;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -768,6 +779,7 @@ typedef struct _EXT2_VCB {
 #define VCB_USER_EIDS           0x00000080  /* euid/egid specified by user */
 #define VCB_GD_LOADED           0x00000100  /* group desc loaded */
 
+#define VCB_DEFERRED_FLUSH      0x00000200  /* flush when files are closed */
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
@@ -1771,6 +1783,9 @@ Ext2PutGroup(IN PEXT2_VCB Vcb);
 VOID
 Ext2DropBH(IN PEXT2_VCB Vcb);
 
+VOID
+Ext2WaitForLazyWriter(IN PEXT2_VCB Vcb);
+
 NTSTATUS
 Ext2FlushVcb(IN PEXT2_VCB Vcb);
 
@@ -2538,6 +2553,11 @@ Ext2McbReaperThread(
 
 VOID
 Ext2bhReaperThread(
+    PVOID   Context
+);
+
+VOID
+Ext2FlusherThread(
     PVOID   Context
 );
 

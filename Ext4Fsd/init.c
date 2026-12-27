@@ -413,6 +413,7 @@ Ext2EresourceAlignmentChecking()
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, PagingIoResource) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, MetaInode) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, MetaBlock) & 7) == 0);
+    CL_ASSERT((FIELD_OFFSET(EXT2_VCB, BhPinLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, McbLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, FcbLock) & 7) == 0);
     CL_ASSERT((FIELD_OFFSET(EXT2_VCB, bd.bd_bh_lock) & 7) == 0);
@@ -557,6 +558,17 @@ DriverEntry (
     if (!NT_SUCCESS(Status)) {
         Ext2StopReaper(&Ext2Global->FcbReaper);
         Ext2StopReaper(&Ext2Global->McbReaper);
+        goto errorout;
+    }
+
+    /* start metadata flusher thread */
+    Status= Ext2StartReaper(
+                &Ext2Global->Flusher,
+                Ext2FlusherThread);
+    if (!NT_SUCCESS(Status)) {
+        Ext2StopReaper(&Ext2Global->FcbReaper);
+        Ext2StopReaper(&Ext2Global->McbReaper);
+        Ext2StopReaper(&Ext2Global->bhReaper);
         goto errorout;
     }
 

@@ -682,6 +682,8 @@ Again:
                    " rc=%d Runs=%u\n", Offset, Length, rc,
                    FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
+    InterlockedExchange(&Vcb->MetadataDirty, 1);
+
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
     }
@@ -2161,7 +2163,9 @@ Ext2PerformRegistryVolumeParams(IN PEXT2_VCB Vcb)
         /* set Vcb settings from Ext2Global */
         if (IsFlagOn(Ext2Global->Flags, EXT2_SUPPORT_WRITING)) {
             if (Vcb->IsExt3fs) {
-                if (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING)) {
+                /* don't write if the journal could not be recovered */
+                if (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING) &&
+                    !IsFlagOn(Vcb->Flags, VCB_JOURNAL_RECOVER)) {
                     ClearLongFlag(Vcb->Flags, VCB_READ_ONLY);
                 } else {
                     SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
@@ -2260,6 +2264,35 @@ static inline BOOLEAN Ext2IsNullUuid (__u8 * uuid)
     return (i >= 16);
 }
 
+/* Check whether the device can be removed without notice. Like fastfat does,
+   respect the removal policy: with "Better performance" the user has to eject
+   the device, so there is no need to flush every time a file is closed. */
+static BOOLEAN
+Ext2IsDeferredFlushDevice(IN PDEVICE_OBJECT TargetDevice)
+{
+    STORAGE_HOTPLUG_INFO    HotplugInfo;
+    ULONG                   Size = sizeof(HotplugInfo);
+    NTSTATUS                Status;
+
+    RtlZeroMemory(&HotplugInfo, sizeof(HotplugInfo));
+    Status = Ext2DiskIoControl(TargetDevice,
+                               IOCTL_STORAGE_GET_HOTPLUG_INFO,
+                               NULL, 0,
+                               &HotplugInfo, &Size);
+
+    if (!NT_SUCCESS(Status) || Size < sizeof(HotplugInfo)) {
+        return FALSE;
+    }
+
+    if (HotplugInfo.WriteCacheEnableOverride) {
+        return FALSE;
+    }
+
+    return (HotplugInfo.MediaRemovable ||
+            HotplugInfo.MediaHotplug ||
+            HotplugInfo.DeviceHotplug);
+}
+
 #define is_power_of_2(x)        ((x) != 0 && (((x) & ((x) - 1)) == 0))
 
 NTSTATUS
@@ -2338,6 +2371,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         ExInitializeResourceLite(&Vcb->PagingIoResource);
         ExInitializeResourceLite(&Vcb->MetaInode);
         ExInitializeResourceLite(&Vcb->MetaBlock);
+        ExInitializeResourceLite(&Vcb->BhPinLock);
         ExInitializeResourceLite(&Vcb->McbLock);
         ExInitializeResourceLite(&Vcb->FcbLock);
         ExInitializeResourceLite(&Vcb->sbi.s_gd_lock);
@@ -2407,6 +2441,11 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* verify device is writable ? */
         if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice)) {
             SetFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
+        }
+
+        /* the device can be unplugged at any time ? */
+        if (Ext2IsDeferredFlushDevice(TargetDevice)) {
+            SetLongFlag(Vcb->Flags, VCB_DEFERRED_FLUSH);
         }
 
         /* initialize UUID and serial number */
@@ -2750,6 +2789,7 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
                 ExDeleteResourceLite(&Vcb->McbLock);
                 ExDeleteResourceLite(&Vcb->MetaInode);
                 ExDeleteResourceLite(&Vcb->MetaBlock);
+                ExDeleteResourceLite(&Vcb->BhPinLock);
                 ExDeleteResourceLite(&Vcb->sbi.s_gd_lock);
                 ExDeleteResourceLite(&Vcb->MainResource);
                 ExDeleteResourceLite(&Vcb->PagingIoResource);
@@ -2833,6 +2873,7 @@ Ext2DestroyVcb (IN PEXT2_VCB Vcb)
     ExDeleteResourceLite(&Vcb->McbLock);
     ExDeleteResourceLite(&Vcb->MetaInode);
     ExDeleteResourceLite(&Vcb->MetaBlock);
+    ExDeleteResourceLite(&Vcb->BhPinLock);
     ExDeleteResourceLite(&Vcb->sbi.s_gd_lock);
     ExDeleteResourceLite(&Vcb->PagingIoResource);
     ExDeleteResourceLite(&Vcb->MainResource);
@@ -3419,6 +3460,101 @@ Ext2FcbReaperThread(
 
         KeSetEvent(&Reaper->Engine, 0, FALSE);
     }
+
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* Write the metadata of a volume if it was changed. Returns FALSE if the volume
+   is busy. Ext2Global->Resource must be acquired, to keep the Vcb valid. */
+static BOOLEAN
+Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
+{
+    NTSTATUS        Status;
+
+    if (!Vcb->MetadataDirty) {
+        return TRUE;
+    }
+
+    /* don't wait with the global lock held, it would block the other volumes */
+    if (!ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+        return FALSE;
+    }
+
+    if (IsMounted(Vcb) && !IsVcbReadOnly(Vcb) &&
+        !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+        !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+        !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+        Status = Ext2FlushVolume(NULL, Vcb, FALSE);
+        if (!NT_SUCCESS(Status)) {
+            DEBUG(DL_ERR, ( "Ext2FlushDirtyVcb: failed to flush metadata: %xh\n",
+                            Status));
+        }
+    }
+
+    ExReleaseResourceLite(&Vcb->MainResource);
+
+    return TRUE;
+}
+
+/* Thread to write the metadata regularly. The lazy writer can't do it alone,
+   because the group desc blocks stay pinned while the volume is mounted. */
+VOID
+Ext2FlusherThread(
+    PVOID   Context
+)
+{
+    PEXT2_REAPER    Reaper = Context;
+    PEXT2_VCB       Vcb = NULL;
+    PLIST_ENTRY     Link;
+    LARGE_INTEGER   Timeout;
+    BOOLEAN         Busy = FALSE;
+
+    Reaper->Thread = PsGetCurrentThread();
+
+    /* wake up DriverEntry */
+    KeSetEvent(&Reaper->Engine, 0, FALSE);
+
+    while (!IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP)) {
+
+        if (Busy) {
+            Timeout.QuadPart = (LONGLONG)-10*1000*100; /* 100 ms */
+        } else {
+            Timeout.QuadPart = (LONGLONG)-10*1000*1000*5; /* 5 seconds */
+        }
+        KeWaitForSingleObject(
+            &Reaper->Wait,
+            Executive,
+            KernelMode,
+            FALSE,
+            &Timeout
+        );
+
+        if (IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP))
+            break;
+
+        Busy = FALSE;
+
+        FsRtlEnterFileSystem();
+        IoSetTopLevelIrp((PIRP)FSRTL_FSP_TOP_LEVEL_IRP);
+        ExAcquireResourceSharedLite(&Ext2Global->Resource, TRUE);
+
+        for (Link = Ext2Global->VcbList.Flink;
+             Link != &(Ext2Global->VcbList);
+             Link = Link->Flink ) {
+
+            Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
+            if (!Ext2FlushDirtyVcb(Vcb)) {
+                Busy = TRUE;
+            }
+        }
+
+        ExReleaseResourceLite(&Ext2Global->Resource);
+        IoSetTopLevelIrp(NULL);
+        FsRtlExitFileSystem();
+    }
+
+    KeSetEvent(&Reaper->Engine, 0, FALSE);
 
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
