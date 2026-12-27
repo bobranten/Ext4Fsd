@@ -5,7 +5,7 @@
 ;
 ; To build an installation program follow these steps:
 ; 1. Install NSIS (Nullsoft Scriptable Install System)
-; 2. Compile Ext2Mgr, Ext2Srv and Ext4Fsd.
+; 2. Compile Ext2Mgr, Ext2Srv, uext and Ext4Fsd.
 ; 3. Run the command "makensis ext2fsd.nsi"
 ; This will create an install program called "Ext2Fsd-setup.exe".
 ; (for compatibility reasons the install program, install direcory and
@@ -28,6 +28,8 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
+!define FMTPATH_X86 "..\Ext2Fmt\Release\x86"
+!define FMTPATH_X64 "..\Ext2Fmt\Release\x64"
 !define SYSPATH_X86 "..\drivers\Release\x86"
 !define SYSPATH_X64 "..\drivers\Release\x64"
 !define MSVPATH_X86 "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\14.42.34433\x86\Microsoft.VC143.CRT"
@@ -96,6 +98,12 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${SRVPATH_X64}\Ext2Srv.exe"
 ;    File "${SYSPATH_X64}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
+    ; the format library, "format X: /fs:ext4" loads uext4.dll
+    SetOutPath "$WINDIR\sysnative"
+    File /oname=uext2.dll "${FMTPATH_X64}\uext.dll"
+    File /oname=uext3.dll "${FMTPATH_X64}\uext.dll"
+    File /oname=uext4.dll "${FMTPATH_X64}\uext.dll"
+    SetOutPath $INSTDIR
     Goto endif
 else:
     ; 32-bit.
@@ -105,6 +113,12 @@ else:
     File "${SRVPATH_X86}\Ext2Srv.exe"
 ;    File "${SYSPATH_X86}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
+    ; the format library, "format X: /fs:ext4" loads uext4.dll
+    SetOutPath "$SYSDIR"
+    File /oname=uext2.dll "${FMTPATH_X86}\uext.dll"
+    File /oname=uext3.dll "${FMTPATH_X86}\uext.dll"
+    File /oname=uext4.dll "${FMTPATH_X86}\uext.dll"
+    SetOutPath $INSTDIR
 endif:
 
 File "..\ext4fsd\${DRIVERNAME}.inf"
@@ -178,11 +192,17 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ExecWait '"$WINDIR\sysnative\rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X64A}.dll"
     Delete $INSTDIR\${VCDLL_X64B}.dll"
+    Delete "$WINDIR\sysnative\uext2.dll"
+    Delete "$WINDIR\sysnative\uext3.dll"
+    Delete "$WINDIR\sysnative\uext4.dll"
     Goto endif
 else:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X86}.dll"
+    Delete "$SYSDIR\uext2.dll"
+    Delete "$SYSDIR\uext3.dll"
+    Delete "$SYSDIR\uext4.dll"
 endif:
 
 ; delete the start menu items.
