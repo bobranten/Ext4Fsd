@@ -561,6 +561,17 @@ DriverEntry (
         goto errorout;
     }
 
+    /* start metadata flusher thread */
+    Status= Ext2StartReaper(
+                &Ext2Global->Flusher,
+                Ext2FlusherThread);
+    if (!NT_SUCCESS(Status)) {
+        Ext2StopReaper(&Ext2Global->FcbReaper);
+        Ext2StopReaper(&Ext2Global->McbReaper);
+        Ext2StopReaper(&Ext2Global->bhReaper);
+        goto errorout;
+    }
+
 #ifdef _PNP_POWER_
     DiskdevObject->DeviceObjectExtension->PowerControlNeeded = FALSE;
     CdromdevObject->DeviceObjectExtension->PowerControlNeeded = FALSE;

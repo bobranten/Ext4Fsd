@@ -3464,6 +3464,101 @@ Ext2FcbReaperThread(
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* Write the metadata of a volume if it was changed. Returns FALSE if the volume
+   is busy. Ext2Global->Resource must be acquired, to keep the Vcb valid. */
+static BOOLEAN
+Ext2FlushDirtyVcb(PEXT2_VCB Vcb)
+{
+    NTSTATUS        Status;
+
+    if (!Vcb->MetadataDirty) {
+        return TRUE;
+    }
+
+    /* don't wait with the global lock held, it would block the other volumes */
+    if (!ExAcquireResourceExclusiveLite(&Vcb->MainResource, FALSE)) {
+        return FALSE;
+    }
+
+    if (IsMounted(Vcb) && !IsVcbReadOnly(Vcb) &&
+        !IsFlagOn(Vcb->Flags, VCB_DISMOUNT_PENDING) &&
+        !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) &&
+        !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED)) {
+
+        Status = Ext2FlushVolume(NULL, Vcb, FALSE);
+        if (!NT_SUCCESS(Status)) {
+            DEBUG(DL_ERR, ( "Ext2FlushDirtyVcb: failed to flush metadata: %xh\n",
+                            Status));
+        }
+    }
+
+    ExReleaseResourceLite(&Vcb->MainResource);
+
+    return TRUE;
+}
+
+/* Thread to write the metadata regularly. The lazy writer can't do it alone,
+   because the group desc blocks stay pinned while the volume is mounted. */
+VOID
+Ext2FlusherThread(
+    PVOID   Context
+)
+{
+    PEXT2_REAPER    Reaper = Context;
+    PEXT2_VCB       Vcb = NULL;
+    PLIST_ENTRY     Link;
+    LARGE_INTEGER   Timeout;
+    BOOLEAN         Busy = FALSE;
+
+    Reaper->Thread = PsGetCurrentThread();
+
+    /* wake up DriverEntry */
+    KeSetEvent(&Reaper->Engine, 0, FALSE);
+
+    while (!IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP)) {
+
+        if (Busy) {
+            Timeout.QuadPart = (LONGLONG)-10*1000*100; /* 100 ms */
+        } else {
+            Timeout.QuadPart = (LONGLONG)-10*1000*1000*5; /* 5 seconds */
+        }
+        KeWaitForSingleObject(
+            &Reaper->Wait,
+            Executive,
+            KernelMode,
+            FALSE,
+            &Timeout
+        );
+
+        if (IsFlagOn(Reaper->Flags, EXT2_REAPER_FLAG_STOP))
+            break;
+
+        Busy = FALSE;
+
+        FsRtlEnterFileSystem();
+        IoSetTopLevelIrp((PIRP)FSRTL_FSP_TOP_LEVEL_IRP);
+        ExAcquireResourceSharedLite(&Ext2Global->Resource, TRUE);
+
+        for (Link = Ext2Global->VcbList.Flink;
+             Link != &(Ext2Global->VcbList);
+             Link = Link->Flink ) {
+
+            Vcb = CONTAINING_RECORD(Link, EXT2_VCB, Next);
+            if (!Ext2FlushDirtyVcb(Vcb)) {
+                Busy = TRUE;
+            }
+        }
+
+        ExReleaseResourceLite(&Ext2Global->Resource);
+        IoSetTopLevelIrp(NULL);
+        FsRtlExitFileSystem();
+    }
+
+    KeSetEvent(&Reaper->Engine, 0, FALSE);
+
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
 NTSTATUS
 Ext2StartReaper(PEXT2_REAPER Reaper, EXT2_REAPER_RELEASE Free)
 {

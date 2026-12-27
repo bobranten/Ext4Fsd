@@ -522,6 +522,9 @@ typedef struct _EXT2_GLOBAL {
     EXT2_REAPER                 McbReaper;
     EXT2_REAPER                 bhReaper;
 
+    /* Thread writing the metadata of the volumes regularly */
+    EXT2_REAPER                 Flusher;
+
     /* Look Aside table of IRP_CONTEXT, FCB, MCB, CCB */
     NPAGED_LOOKASIDE_LIST       Ext2IrpContextLookasideList;
     NPAGED_LOOKASIDE_LIST       Ext2FcbLookasideList;
@@ -2550,6 +2553,11 @@ Ext2McbReaperThread(
 
 VOID
 Ext2bhReaperThread(
+    PVOID   Context
+);
+
+VOID
+Ext2FlusherThread(
     PVOID   Context
 );
 
