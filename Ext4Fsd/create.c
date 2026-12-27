@@ -616,6 +616,16 @@ Ext2ScanDir (
         if (dir_entry) {
             Status = STATUS_SUCCESS;
             *Inode = dir_entry->inode;
+
+            /*
+             * The search ignores case but the hash of an indexed directory
+             * does not. Keep the name as it is on disk, otherwise the entry
+             * can't be found later when it is to be deleted or renamed.
+             */
+            if (de->d_name.len == dir_entry->name_len) {
+                RtlCopyMemory(de->d_name.name, dir_entry->name,
+                              dir_entry->name_len);
+            }
             *dentry = de;
         }
 
