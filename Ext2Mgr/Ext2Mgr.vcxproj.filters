@@ -51,6 +51,9 @@
     <ClCompile Include="PartBox.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="CheckVolume.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="PartitionType.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -117,6 +120,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PartBox.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="CheckVolume.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="PartitionType.h">

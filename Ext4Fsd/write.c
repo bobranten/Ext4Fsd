@@ -1354,7 +1354,16 @@ Ext2Write (IN PEXT2_IRP_CONTEXT IrpContext)
                 __leave;
             }
 
-            if (IsVcbReadOnly(Vcb)) {
+            /*
+             * A volume is mounted read-only if the journal can't be recovered
+             * or if it has features that are not supported. The owner of the
+             * volume lock can still write to the volume itself, otherwise it
+             * would not be possible to repair or format it.
+             */
+            if (IsVcbReadOnly(Vcb) &&
+                (IsFlagOn(Vcb->Flags, VCB_WRITE_PROTECTED) ||
+                 !IsFlagOn(Vcb->Flags, VCB_VOLUME_LOCKED) ||
+                 Vcb->LockFile != FileObject)) {
                 Status = STATUS_MEDIA_WRITE_PROTECTED;
                 __leave;
             }

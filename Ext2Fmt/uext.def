@@ -1,0 +1,3 @@
+EXPORTS
+    FormatEx        PRIVATE
+    ChkdskEx        PRIVATE

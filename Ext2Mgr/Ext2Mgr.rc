@@ -447,6 +447,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Flush Cache to Disk\tF11",   ID_FLUSH_BUFFER
         MENUITEM "&Change Partition Type\tF12", ID_CHANGE_PARTTYPE
+        MENUITEM "Chec&k and Repair...",        ID_CHECK_VOLUME
         MENUITEM SEPARATOR
         MENUITEM "Show &Properties\tF6",        ID_PROPERTY
     END
@@ -528,6 +529,7 @@ BEGIN
     ID_EXIT                 "Quit ext2 volume manager ..."
     ID_SERVICE              "Manage the ext2fsd driver startup information"
     ID_FORMAT               "Format the selected volume or parititon"
+    ID_CHECK_VOLUME         "Check and repair the filesystem of the selected volume"
     ID_PROPERTY             "Show the information and property of the selected volume or partition"
     ID_COPY                 "Copy the only selected item to clipboard"
     ID_SHOW_MAIN            "Show the main window of Ext2Mgr"
@@ -589,6 +591,7 @@ BEGIN
     IDS_PERFSTAT_PROCESSING "Being processed"
     IDS_PERSTAT_PROCESSED   "Ever processed"
     IDS_DRV_QUICK_MOUNT     "Assign Drive Letter\tF4"
+    IDS_CHECK_VOLUME        "Check and Repair..."
 END
 
 #endif    // English (U.S.) resources
