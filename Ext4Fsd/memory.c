@@ -2435,6 +2435,22 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         if (NT_SUCCESS(Status)) {
             PartSize = Vcb->PartitionInformation.PartitionLength.QuadPart;
         } else {
+            GET_LENGTH_INFORMATION LengthInfo;
+
+            /* always the case for GPT disks. The size from the geometry is
+               rounded down to whole cylinders, so the last megabytes of the
+               volume could not be accessed */
+            IoctlSize = sizeof(GET_LENGTH_INFORMATION);
+            Status = Ext2DiskIoControl(
+                         TargetDevice,
+                         IOCTL_DISK_GET_LENGTH_INFO,
+                         NULL,
+                         0,
+                         &LengthInfo,
+                         &IoctlSize );
+            if (NT_SUCCESS(Status) && LengthInfo.Length.QuadPart > 0) {
+                DiskSize = LengthInfo.Length.QuadPart;
+            }
             Vcb->PartitionInformation.StartingOffset.QuadPart = 0;
             Vcb->PartitionInformation.PartitionLength.QuadPart = DiskSize;
             PartSize = DiskSize;
