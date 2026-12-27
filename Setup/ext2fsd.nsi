@@ -5,7 +5,7 @@
 ;
 ; To build an installation program follow these steps:
 ; 1. Install NSIS (Nullsoft Scriptable Install System)
-; 2. Compile Ext2Mgr, Ext2Srv and Ext4Fsd.
+; 2. Compile Ext2Mgr, Ext2Srv, uext and Ext4Fsd.
 ; 3. Run the command "makensis ext2fsd.nsi"
 ; This will create an install program called "Ext2Fsd-setup.exe".
 ; (for compatibility reasons the install program, install direcory and
@@ -28,6 +28,12 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
+; VolFormat is downloaded when the installation program runs, if it is missing.
+; Update both lines for a new version, the hash is in VolFormat-setup.exe.sha256.
+!define VOLFORMAT_URL "https://github.com/Alfly-Alyx/VolFormat/releases/download/v1.0/VolFormat-setup.exe"
+!define VOLFORMAT_SHA256 "69f4bf2d9d78a44d8373d0176cd59d85a88006e93077f7fef39a2a2bcd84d0ea"
+!define FMTPATH_X86 "..\Ext2Fmt\Release\x86"
+!define FMTPATH_X64 "..\Ext2Fmt\Release\x64"
 !define SYSPATH_X86 "..\drivers\Release\x86"
 !define SYSPATH_X64 "..\drivers\Release\x64"
 !define MSVPATH_X86 "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Redist\MSVC\14.42.34433\x86\Microsoft.VC143.CRT"
@@ -64,6 +70,11 @@ OutFile "${PROJECTNAME}-setup.exe"
 
 RequestExecutionLevel admin
 
+; let the user choose if VolFormat should be installed.
+Page components
+Page instfiles
+UninstPage instfiles
+
 Function .onInit
     SetShellVarContext all
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
@@ -77,6 +88,7 @@ Function .onInit
 FunctionEnd
 
 Section "Driver"
+SectionIn RO
 SetShellVarContext all
 ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
                    "UninstallString"
@@ -96,6 +108,12 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${SRVPATH_X64}\Ext2Srv.exe"
 ;    File "${SYSPATH_X64}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
+    ; the format library, "format X: /fs:ext4" loads uext4.dll
+    SetOutPath "$WINDIR\sysnative"
+    File /oname=uext2.dll "${FMTPATH_X64}\uext.dll"
+    File /oname=uext3.dll "${FMTPATH_X64}\uext.dll"
+    File /oname=uext4.dll "${FMTPATH_X64}\uext.dll"
+    SetOutPath $INSTDIR
     Goto endif
 else:
     ; 32-bit.
@@ -105,6 +123,12 @@ else:
     File "${SRVPATH_X86}\Ext2Srv.exe"
 ;    File "${SYSPATH_X86}\${DRIVERNAME}.pdb"
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
+    ; the format library, "format X: /fs:ext4" loads uext4.dll
+    SetOutPath "$SYSDIR"
+    File /oname=uext2.dll "${FMTPATH_X86}\uext.dll"
+    File /oname=uext3.dll "${FMTPATH_X86}\uext.dll"
+    File /oname=uext4.dll "${FMTPATH_X86}\uext.dll"
+    SetOutPath $INSTDIR
 endif:
 
 File "..\ext4fsd\${DRIVERNAME}.inf"
@@ -148,6 +172,45 @@ ExecWait '"$INSTDIR\Ext2Srv.exe" /installasservice'
 ExecWait '"net.exe" start ${DRIVERNAME}'
 SectionEnd
 
+; a separate program that formats drives with any installed filesystem. The
+; driver works without it, so a failed download is not an error.
+Section "VolFormat (adds a format command to drives in the Explorer)"
+IfFileExists $WINDIR\SysWOW64\*.* 0 view32
+    SetRegView 64
+view32:
+ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat" \
+                   "DisplayVersion"
+SetRegView 32
+StrCmp $0 "" 0 register
+
+DetailPrint "Downloading VolFormat..."
+SetOutPath $INSTDIR
+File "volformat.ps1"
+nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile \
+    -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\volformat.ps1" \
+    -Url "${VOLFORMAT_URL}" -Sha256 "${VOLFORMAT_SHA256}" \
+    -Path "$INSTDIR\VolFormat-setup.exe"'
+Pop $0
+Delete "$INSTDIR\volformat.ps1"
+Delete "$INSTDIR\VolFormat-setup.exe"
+StrCmp $0 "0" register
+    DetailPrint "VolFormat was not installed ($0)."
+    Goto done
+
+register:
+; add the filesystems to the list of VolFormat, see Ext2Fmt\volfmt.h.
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext4" "Library" "$WINDIR\System32\uext4.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext4" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext4" "LabelMax" 16
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext3" "Library" "$WINDIR\System32\uext3.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext3" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext3" "LabelMax" 16
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext2" "Library" "$WINDIR\System32\uext2.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext2" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext2" "LabelMax" 16
+done:
+SectionEnd
+
 Function un.onInit
     SetShellVarContext all
 
@@ -178,11 +241,17 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ExecWait '"$WINDIR\sysnative\rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X64A}.dll"
     Delete $INSTDIR\${VCDLL_X64B}.dll"
+    Delete "$WINDIR\sysnative\uext2.dll"
+    Delete "$WINDIR\sysnative\uext3.dll"
+    Delete "$WINDIR\sysnative\uext4.dll"
     Goto endif
 else:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X86}.dll"
+    Delete "$SYSDIR\uext2.dll"
+    Delete "$SYSDIR\uext3.dll"
+    Delete "$SYSDIR\uext4.dll"
 endif:
 
 ; delete the start menu items.
@@ -211,6 +280,13 @@ Delete $INSTDIR\Uninstall.exe
 
 RMDir $INSTDIR\Documents
 RMDir $INSTDIR
+
+; delete our filesystems from VolFormat, others could have added theirs.
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext2"
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext3"
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext4"
+DeleteRegKey /ifempty HKLM "Software\VolFormat\FileSystems"
+DeleteRegKey /ifempty HKLM "Software\VolFormat"
 
 ; delete the reg key for the uninstaller.
 DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}"

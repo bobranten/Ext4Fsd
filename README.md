@@ -66,6 +66,15 @@ Changes to the source code in git after latest release
     - The donate dialog box is disabled because the information in
       it is outdated.
 
+    - Volumes can be formatted as ext2, ext3 or ext4 with the command
+      format.com, for example "format X: /fs:ext4 /q". The option /a
+      is ignored.
+
+    - The installation program adds the filesystems to VolFormat, a
+      separate program that formats volumes with any installed
+      filesystem, see Ext2Fmt/volfmt.h. VolFormat is downloaded and
+      installed first if it is missing.
+
 
 About
 -----
