@@ -70,6 +70,15 @@ Changes to the source code in git after latest release
       format.com, for example "format X: /fs:ext4 /q". The option /a
       is ignored.
 
+    - Volumes can be checked and repaired with e2fsck from e2fsprogs,
+      built for Windows by Ext2Fsck/build.sh. "chkdsk X:" only checks
+      the volume, "chkdsk X: /f" repairs it and "chkdsk X: /f /x" also
+      closes the files that are open on it. The same is available as
+      "Check and Repair..." in Ext2Mgr, and as "Check and repair
+      (ext2, ext3, ext4)..." in the right-click menu of a drive in
+      the Windows Explorer. If the superblock is damaged, all of these
+      refuse the volume, use "e2fsck X:" then.
+
 
 About
 -----
