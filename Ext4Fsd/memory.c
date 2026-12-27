@@ -2726,19 +2726,24 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             }
 
             if (ExtentsInitialized) {
-                if (Vcb->bd.bd_bh_cache) {
-                    if (GroupLoaded)
-                        Ext2PutGroup(Vcb);
-                    kmem_cache_destroy(Vcb->bd.bd_bh_cache);
-                }
-                FsRtlUninitializeLargeMcb(&(Vcb->Extents));
+                if (GroupLoaded)
+                    Ext2PutGroup(Vcb);
+                /* unpin all cached blocks, the cache map of the volume
+                   stream must not be uninitialized while they are pinned */
+                Ext2ReleaseBH(Vcb);
             }
 
+            /* flushing the stream may use Vcb->Extents */
             if (Vcb->Volume) {
-                if (Vcb->Volume->PrivateCacheMap) {
-                    Ext2SyncUninitializeCacheMap(Vcb->Volume);
+                Ext2TearDownStream(Vcb);
+            }
+
+            if (ExtentsInitialized) {
+                if (Vcb->bd.bd_bh_cache) {
+                    kmem_cache_destroy(Vcb->bd.bd_bh_cache);
                 }
-                ObDereferenceObject(Vcb->Volume);
+                ExDeleteResourceLite(&Vcb->bd.bd_bh_lock);
+                FsRtlUninitializeLargeMcb(&(Vcb->Extents));
             }
 
             if (NotifySyncInitialized) {

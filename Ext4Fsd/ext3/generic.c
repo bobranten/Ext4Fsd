@@ -256,15 +256,11 @@ Ext2LoadGroup(IN PEXT2_VCB Vcb)
     return rc;
 }
 
+/* Free all unused buffer heads and unpin the cache data they hold. This can be
+   called for a Vcb that is not fully initialized, but Vcb->bd must be set up. */
 VOID
-Ext2DropBH(IN PEXT2_VCB Vcb)
+Ext2ReleaseBH(IN PEXT2_VCB Vcb)
 {
-    struct ext4_sb_info *sbi = &Vcb->sbi;
-
-    /* do nothing if Vcb is not initialized yet */
-    if (!IsFlagOn(Vcb->Flags, VCB_INITIALIZED))
-        return;
-
     __try {
 
         /* acquire bd lock to avoid bh creation */
@@ -290,6 +286,16 @@ Ext2DropBH(IN PEXT2_VCB Vcb)
     }
 
     ClearFlag(Vcb->Flags, VCB_BEING_DROPPED);
+}
+
+VOID
+Ext2DropBH(IN PEXT2_VCB Vcb)
+{
+    /* do nothing if Vcb is not initialized yet */
+    if (!IsFlagOn(Vcb->Flags, VCB_INITIALIZED))
+        return;
+
+    Ext2ReleaseBH(Vcb);
 }
 
 VOID
