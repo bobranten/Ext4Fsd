@@ -1302,9 +1302,11 @@ Ext2BuildExtents(
 
         if (Block != 0) {
 
-            if (List && List->Lba + List->Length == Lba) {
+            if (List && List->Lba + List->Length == Lba &&
+                List->Offset + List->Length == Total) {
 
-                /* it's continuous upon previous Extent */
+                /* it's continuous upon previous Extent, both on the disk
+                   and in the file, there is no hole between them */
                 List->Length += Length;
 
             } else {
