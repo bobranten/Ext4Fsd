@@ -1,2 +1,3 @@
 EXPORTS
-    FormatEx    PRIVATE
+    FormatEx        PRIVATE
+    ChkdskEx        PRIVATE
