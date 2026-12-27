@@ -3,6 +3,7 @@
 SERVICE_STATUS          ServiceStatus;
 SERVICE_STATUS_HANDLE   ServiceHandle;
 HDEVNOTIFY              ServiceNotify;
+HDEVNOTIFY              HiddenVolumeNotify;
 
 
 BOOL
@@ -46,6 +47,12 @@ void Ext2StopService()
         UnregisterDeviceNotification(ServiceNotify);
         ServiceNotify = NULL;
     }
+    if (HiddenVolumeNotify) {
+        UnregisterDeviceNotification(HiddenVolumeNotify);
+        HiddenVolumeNotify = NULL;
+    }
+
+    Ext2StopAutoMount();
 
     /* issue stop event to main thread */
     Ext2StopPipeSrv();
@@ -55,7 +62,7 @@ void Ext2StopService()
 
 VOID Ext2DrivesChangeNotify(BOOLEAN bArrival)
 {
-    return;
+    Ext2RequestAutoMount();
 }
 
 VOID Ext2CleanupSession(DWORD sid)
@@ -228,6 +235,7 @@ VOID
 Ext2StartMain(VOID * arg)
 {
     Ext2StartPipeSrv();
+    Ext2StartAutoMount();
     Ext2ReportStatus(SERVICE_RUNNING, NO_ERROR, 0);
 }
 
@@ -237,6 +245,9 @@ Ext2StartMain(VOID * arg)
                 = { l, w1, w2, { b1, b2,  b3,  b4,  b5,  b6,  b7,  b8 } }
 EXT2_GUID(GUID_DEVINTERFACE_DISK, 0x53f56307L, 0xb6bf, 0x11d0, 0x94, 0xf2, \
           0x00, 0xa0, 0xc9, 0x1e, 0xfb, 0x8b);
+/* GUID_DEVINTERFACE_HIDDEN_VOLUME */
+EXT2_GUID(GUID_EXT2_HIDDEN_VOLUME, 0x7f108a28L, 0x9833, 0x4b3b, 0xb7, 0x80, \
+          0x2c, 0x6b, 0x5f, 0xa5, 0xc0, 0x62);
 
 VOID
 Ext2RegisterDeviceInterface(SERVICE_STATUS_HANDLE handle,
@@ -271,6 +282,8 @@ Ext2ServiceEntry(DWORD argc, char**argv)
 
     Ext2RegisterDeviceInterface(ServiceHandle, GUID_DEVINTERFACE_DISK,
                                 &ServiceNotify);
+    Ext2RegisterDeviceInterface(ServiceHandle, GUID_EXT2_HIDDEN_VOLUME,
+                                &HiddenVolumeNotify);
 
 	// Now start the service for real
     Ext2StartMain(NULL);

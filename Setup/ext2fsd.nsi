@@ -143,9 +143,10 @@ createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\FAQ.lnk" "$INSTDIR\Document
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\Release notes.lnk" "$INSTDIR\Documents\notes.txt" "" "" "" SW_SHOWNORMAL "" "Release notes"
 createShortCut "$SMPROGRAMS\${PROJECTNAME}\Documents\README.lnk" "$INSTDIR\Documents\readme.txt" "" "" "" SW_SHOWNORMAL "" "README"
 
-; install Ext2Srv and start the driver.
+; install Ext2Srv, start the driver and then the service that assigns drive letters.
 ExecWait '"$INSTDIR\Ext2Srv.exe" /installasservice'
 ExecWait '"net.exe" start ${DRIVERNAME}'
+ExecWait '"net.exe" start Ext2Srv'
 SectionEnd
 
 Function un.onInit

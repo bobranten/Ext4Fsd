@@ -120,6 +120,16 @@ int Ext2StartUserTask(TCHAR *usr, TCHAR *srv, DWORD sid, BOOL);
 INT Ext2StartMgrAsUser();
 
 /*
+ * AutoMount.cpp
+ */
+
+extern const GUID GUID_EXT2_HIDDEN_VOLUME;
+
+BOOL Ext2StartAutoMount();
+VOID Ext2StopAutoMount();
+VOID Ext2RequestAutoMount();
+
+/*
  * Ext2Srv.cpp
  */
 
