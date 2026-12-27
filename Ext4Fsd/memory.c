@@ -2163,7 +2163,9 @@ Ext2PerformRegistryVolumeParams(IN PEXT2_VCB Vcb)
         /* set Vcb settings from Ext2Global */
         if (IsFlagOn(Ext2Global->Flags, EXT2_SUPPORT_WRITING)) {
             if (Vcb->IsExt3fs) {
-                if (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING)) {
+                /* don't write if the journal could not be recovered */
+                if (IsFlagOn(Ext2Global->Flags, EXT3_FORCE_WRITING) &&
+                    !IsFlagOn(Vcb->Flags, VCB_JOURNAL_RECOVER)) {
                     ClearLongFlag(Vcb->Flags, VCB_READ_ONLY);
                 } else {
                     SetLongFlag(Vcb->Flags, VCB_READ_ONLY);
