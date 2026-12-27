@@ -136,6 +136,9 @@
     <ClCompile Include="ext4\ext4_jbd2.c">
       <Filter>Source Files\ext4</Filter>
     </ClCompile>
+    <ClCompile Include="ext4\ext4_utf8.c">
+      <Filter>Source Files\ext4</Filter>
+    </ClCompile>
     <ClCompile Include="ext4\ext4_xattr.c">
       <Filter>Source Files\ext4</Filter>
     </ClCompile>

@@ -428,7 +428,7 @@ int add_dirent_to_buf(struct ext2_icb *icb, struct dentry *dentry,
                 __brelse(bh);
                 return -EIO;
             }
-            if (ext3_match(namelen, name, de)) {
+            if (ext3_match(dir, namelen, name, de)) {
                 __brelse(bh);
                 return -EEXIST;
             }
@@ -569,6 +569,29 @@ int ext3_dirhash(const char *name, int len, struct dx_hash_info *hinfo)
 	return 0;
 }
 EXPORT_SYMBOL(ext3_dirhash);
+
+/* a UTF-8 name is at most three times as long after it is casefolded */
+#define CASEFOLD_BUF_SIZE   (EXT3_NAME_LEN * 3)
+
+/*
+ * Returns the hash of a filename in this directory. If the directory is
+ * casefolded the hash is calculated from the casefolded name.
+ */
+int ext4fs_dirhash(struct inode *dir, const char *name, int len,
+                   struct dx_hash_info *hinfo)
+{
+    char buf[CASEFOLD_BUF_SIZE];
+    int  dlen;
+
+    if (len && ext4_is_casefolded(dir)) {
+        dlen = ext4_casefold_name(name, len, buf, sizeof(buf));
+        if (dlen >= 0)
+            return ext3_dirhash(buf, dlen, hinfo);
+        /* a name that is not valid UTF-8 is hashed as it is */
+    }
+
+    return ext3_dirhash(name, len, hinfo);
+}
 
 /*
  * These functions convert from the major/minor hash to an f_pos
@@ -974,7 +997,7 @@ static struct dx_frame *
         hinfo->hash_version += EXT3_SB(dir->i_sb)->s_hash_unsigned;
     hinfo->seed = EXT3_SB(dir->i_sb)->s_hash_seed;
     if (dentry)
-        ext3_dirhash(dentry->d_name.name, dentry->d_name.len, hinfo);
+        ext4fs_dirhash(dir, dentry->d_name.name, dentry->d_name.len, hinfo);
     hash = hinfo->hash;
 
     if (root->info.unused_flags & 1) {
@@ -1190,7 +1213,7 @@ int htree_dirblock_to_tree(struct ext2_icb *icb, struct file *dir_file,
             brelse (bh);
             return count;
         }
-        ext3_dirhash(de->name, de->name_len, hinfo);
+        ext4fs_dirhash(dir, de->name, de->name_len, hinfo);
         if ((hinfo->hash < start_hash) ||
                 ((hinfo->hash == start_hash) &&
                  (hinfo->minor_hash < start_minor_hash)))
@@ -1308,7 +1331,7 @@ errout:
  * Create map of hash values, offsets, and sizes, stored at end of block.
  * Returns number of entries mapped.
  */
-static int dx_make_map (struct ext3_dir_entry_2 *de, int size,
+static int dx_make_map (struct inode *dir, struct ext3_dir_entry_2 *de, int size,
                         struct dx_hash_info *hinfo, struct dx_map_entry *map_tail)
 {
     int count = 0;
@@ -1318,7 +1341,7 @@ static int dx_make_map (struct ext3_dir_entry_2 *de, int size,
     while ((char *) de < base + size)
     {
         if (de->name_len && de->inode) {
-            ext3_dirhash(de->name, de->name_len, &h);
+            ext4fs_dirhash(dir, de->name, de->name_len, &h);
             map_tail--;
             map_tail->hash = h.hash;
             map_tail->offs = (u16) ((char *) de - base);
@@ -1411,7 +1434,7 @@ struct buffer_head *
         top = (struct ext3_dir_entry_2 *) ((char *) de + sb->s_blocksize -
                                            EXT3_DIR_REC_LEN(0));
         for (; de < top; de = ext3_next_entry(de))
-            if (ext3_match (namelen, name, de)) {
+            if (ext3_match (dir, namelen, name, de)) {
                 if (!ext3_check_dir_entry("ext3_find_entry",
                                           dir, de, bh,
                                           (block<<EXT3_BLOCK_SIZE_BITS(sb))
@@ -1742,7 +1765,7 @@ struct ext3_dir_entry_2 *
 
     /* create map in the end of data2 block */
     map = (struct dx_map_entry *) (data2 + blocksize);
-    count = dx_make_map ((struct ext3_dir_entry_2 *) data1,
+    count = dx_make_map (dir, (struct ext3_dir_entry_2 *) data1,
                          blocksize, hinfo, map);
     map -= count;
     dx_sort_map (map, count);
@@ -1878,7 +1901,7 @@ int make_indexed_dir(struct ext2_icb *icb, struct dentry *dentry,
     if (hinfo.hash_version <= DX_HASH_TEA)
         hinfo.hash_version += EXT3_SB(dir->i_sb)->s_hash_unsigned;
     hinfo.seed = EXT3_SB(dir->i_sb)->s_hash_seed;
-    ext3_dirhash(name, namelen, &hinfo);
+    ext4fs_dirhash(dir, name, namelen, &hinfo);
     frame = frames;
     frame->entries = entries;
     frame->at = entries;
@@ -1935,6 +1958,13 @@ int ext3_add_entry(struct ext2_icb *icb, struct dentry *dentry, struct inode *in
     sb = dir->i_sb;
     blocksize = sb->s_blocksize;
     if (!dentry->d_name.len)
+        return -EINVAL;
+
+    /* in strict mode only valid UTF-8 is allowed in a casefolded directory */
+    if (ext4_is_casefolded(dir) &&
+        (le16_to_cpu(EXT3_SB(sb)->s_es->s_encoding_flags) & EXT4_ENC_STRICT_MODE_FL) &&
+        ext4_casefold_match(dentry->d_name.name, dentry->d_name.len,
+                            dentry->d_name.name, dentry->d_name.len) < 0)
         return -EINVAL;
 
 #ifdef EXT2_HTREE_INDEX
@@ -2112,7 +2142,7 @@ static inline int search_dirblock(struct buffer_head * bh,
         /* do minimal checking `by hand' */
 
         if ((char *) de + namelen <= dlimit &&
-                ext3_match (namelen, name, de)) {
+                ext3_match (dir, namelen, name, de)) {
             /* found a match - just to be sure, do a full check */
             if (!ext3_check_dir_entry("ext3_find_entry",
                                       dir, de, bh, offset))

@@ -2090,6 +2090,9 @@ Ext2CreateInode(
                    Parent->Inode->i_mode;
     if (Type == EXT2_FT_DIR)  {
         Inode.i_mode |= S_IFDIR;
+        /* a new directory is casefolded if its parent is, as in Linux */
+        if (ext4_is_casefolded(Parent->Inode))
+            Inode.i_flags |= EXT4_CASEFOLD_FL;
     } else if (Type == EXT2_FT_REG_FILE) {
         Inode.i_mode &= S_IFATTR;
         Inode.i_mode |= S_IFREG;

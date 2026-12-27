@@ -172,5 +172,4 @@ Unsupported Ext4 Features
     2, EXT4_FEATURE_INCOMPAT_MMP (multiple mount protection)
     3, EXT4_FEATURE_INCOMPAT_INLINE_DATA (storing small files in inode)
     4, EXT4_FEATURE_INCOMPAT_ENCRYPT
-    5, EXT4_FEATURE_INCOMPAT_CASEFOLD (case insensitive file names (claimed to be used by SteamOS as default))
-    6, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)
+    5, EXT4_FEATURE_INCOMPAT_LARGEDIR (3-level htree)

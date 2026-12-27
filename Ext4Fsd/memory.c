@@ -2304,6 +2304,12 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
         }
 
+        /* Mount the volume RO if we can't casefold names in its encoding */
+        if (FlagOn(sb->s_feature_incompat, EXT4_FEATURE_INCOMPAT_CASEFOLD) &&
+            !ext4_encoding_supported(sb)) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+        }
+
         /* Recognize the filesystem as Ext3fs if it supports journalling */
         if (IsFlagOn(sb->s_feature_compat, EXT4_FEATURE_COMPAT_HAS_JOURNAL)) {
             Vcb->IsExt3fs = TRUE;

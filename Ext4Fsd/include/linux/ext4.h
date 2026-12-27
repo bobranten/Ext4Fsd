@@ -603,6 +603,7 @@ struct flex_groups {
 #define EXT4_EOFBLOCKS_FL		0x00400000 /* Blocks allocated beyond EOF */
 #define EXT4_INLINE_DATA_FL		0x10000000 /* Inode has inline data. */
 #define EXT4_PROJINHERIT_FL		0x20000000 /* Create with parents projid */
+#define EXT4_CASEFOLD_FL		0x40000000 /* Casefolded directory */
 #define EXT4_RESERVED_FL		0x80000000 /* reserved for ext4 lib */
 
 #define EXT4_FL_USER_VISIBLE		0x304BDFFF /* User visible flags */
@@ -1381,8 +1382,11 @@ struct ext4_super_block {
 	__u8	s_lastcheck_hi;
 	__u8	s_first_error_time_hi;
 	__u8	s_last_error_time_hi;
-	__u8	s_pad[2];
-	__le32	s_reserved[96];		/* Padding to the end of the block */
+	__u8	s_first_error_errcode;
+	__u8	s_last_error_errcode;
+	__le16	s_encoding;		/* Filename charset encoding */
+	__le16	s_encoding_flags;	/* Filename charset encoding flags */
+	__le32	s_reserved[95];		/* Padding to the end of the block */
 	__le32	s_checksum;		/* crc32c(superblock) */
 };
 
@@ -2322,8 +2326,8 @@ extern int ext4_check_all_de(struct inode *dir, struct buffer_head *bh,
 extern int ext4_sync_file(struct file *, loff_t, loff_t, int);
 
 /* hash.c */
-extern int ext4fs_dirhash(const char *name, int len, struct
-			  dx_hash_info *hinfo);
+extern int ext4fs_dirhash(struct inode *dir, const char *name, int len,
+			  struct dx_hash_info *hinfo);
 
 /* ialloc.c */
 extern struct inode *__ext4_new_inode(handle_t *, struct inode *, umode_t,
@@ -3334,6 +3338,18 @@ static inline int ext3_get_dirent_data_len(struct ext3_dir_entry_2 *de)
     return dlen;
 }
 
+/*
+ * Functions for casefolded directories in ext4_utf8.c.
+ */
+
+#define EXT4_ENC_UTF8_12_1		1
+#define EXT4_ENC_STRICT_MODE_FL		(1 << 0)
+
+int ext4_encoding_supported(struct ext4_super_block *es);
+int ext4_is_casefolded(struct inode *dir);
+int ext4_casefold_name(const char *name, int len, char *dest, int dlen);
+int ext4_casefold_match(const char *name1, int len1, const char *name2, int len2);
+
 #if _MSC_VER > 1900
 int _strnicmp(const char* str1, const char* str2, size_t count);
 #endif
@@ -3344,12 +3360,19 @@ int _strnicmp(const char* str1, const char* str2, size_t count);
  * `len <= EXT3_NAME_LEN' is guaranteed by caller.
  * `de != NULL' is guaranteed by caller.
  */
-static inline int ext3_match (int len, const char * const name,
+static inline int ext3_match (struct inode *dir, int len,
+                              const char * const name,
                               struct ext3_dir_entry_2 * de)
 {
-    if (len != de->name_len)
-        return 0;
     if (!de->inode)
+        return 0;
+    if (ext4_is_casefolded(dir)) {
+        int rc = ext4_casefold_match(name, len, de->name, de->name_len);
+        if (rc >= 0)
+            return rc;
+        /* not valid UTF-8, compare it as in other directories */
+    }
+    if (len != de->name_len)
         return 0;
     return !_strnicmp(name, de->name, len);
 }

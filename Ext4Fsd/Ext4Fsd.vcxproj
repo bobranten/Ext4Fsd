@@ -319,6 +319,7 @@
     <ClCompile Include="ext4\ext4_csum.c" />
     <ClCompile Include="ext4\ext4_extents.c" />
     <ClCompile Include="ext4\ext4_jbd2.c" />
+    <ClCompile Include="ext4\ext4_utf8.c" />
     <ClCompile Include="ext4\ext4_xattr.c" />
     <ClCompile Include="ext4\extents.c" />
     <ClCompile Include="fastio.c" />
