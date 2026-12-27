@@ -616,6 +616,16 @@ Ext2ScanDir (
         if (dir_entry) {
             Status = STATUS_SUCCESS;
             *Inode = dir_entry->inode;
+
+            /*
+             * The search ignores case but the hash of an indexed directory
+             * does not. Keep the name as it is on disk, otherwise the entry
+             * can't be found later when it is to be deleted or renamed.
+             */
+            if (de->d_name.len == dir_entry->name_len) {
+                RtlCopyMemory(de->d_name.name, dir_entry->name,
+                              dir_entry->name_len);
+            }
             *dentry = de;
         }
 
@@ -2090,6 +2100,9 @@ Ext2CreateInode(
                    Parent->Inode->i_mode;
     if (Type == EXT2_FT_DIR)  {
         Inode.i_mode |= S_IFDIR;
+        /* a new directory is casefolded if its parent is, as in Linux */
+        if (ext4_is_casefolded(Parent->Inode))
+            Inode.i_flags |= EXT4_CASEFOLD_FL;
     } else if (Type == EXT2_FT_REG_FILE) {
         Inode.i_mode &= S_IFATTR;
         Inode.i_mode |= S_IFREG;

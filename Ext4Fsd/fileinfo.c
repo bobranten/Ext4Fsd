@@ -1117,18 +1117,20 @@ Ext2BlockMap(
     IN PEXT2_MCB            Mcb,
     IN ULONG                Index,
     IN BOOLEAN              bAlloc,
-    OUT PULONG              pBlock,
+    OUT PULONGLONG          pBlock,
     OUT PULONG              Number
 )
 {
 	NTSTATUS status;
+	ULONG    Block = 0;
 
 	if (INODE_HAS_EXTENT(&Mcb->Inode)) {
         status = Ext2MapExtent(IrpContext, Vcb, Mcb, Index,
                                bAlloc, pBlock, Number );
 	} else {
         status = Ext2MapIndirect(IrpContext, Vcb, Mcb, Index,
-                                 bAlloc, pBlock, Number );
+                                 bAlloc, &Block, Number );
+        *pBlock = Block;
     }
 
 	return status;

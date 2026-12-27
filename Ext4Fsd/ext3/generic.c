@@ -741,10 +741,13 @@ Ext2SaveBlock ( IN PEXT2_IRP_CONTEXT    IrpContext,
             __leave;
         }
 
-        if (!buffer_uptodate(bh)) {
-        }
-
         RtlCopyMemory(bh->b_data, Buf, BLOCK_SIZE);
+
+        /*
+         * The whole block was just written. Without this flag, a search in a
+         * directory skips the block for as long as this buffer_head is cached.
+         */
+        set_buffer_uptodate(bh);
         mark_buffer_dirty(bh);
         rc = TRUE;
 

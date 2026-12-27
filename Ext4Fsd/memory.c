@@ -1018,7 +1018,7 @@ Ext2AddBlockExtent(
     IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Start,
-    IN ULONG        Block,
+    IN ULONGLONG    Block,
     IN ULONG        Number
 )
 {
@@ -1032,7 +1032,8 @@ Ext2AddBlockExtent(
 
     if (Mcb) {
 #if EXT2_DEBUG
-        ULONG   _block = 0, _mapped = 0;
+        ULONGLONG _block = 0;
+        ULONG   _mapped = 0;
         BOOLEAN _rc = Ext2LookupBlockExtent(Vcb, Mcb, Start, &_block, &_mapped);
         if (_rc && _block != 0 && (_block != Block)) {
             DbgBreak();
@@ -1051,7 +1052,7 @@ Ext2LookupBlockExtent(
     IN PEXT2_VCB    Vcb,
     IN PEXT2_MCB    Mcb,
     IN ULONG        Start,
-    IN PULONG       Block,
+    IN PULONGLONG   Block,
     IN PULONG       Mapped
 )
 {
@@ -1072,7 +1073,7 @@ Ext2LookupBlockExtent(
     if (rc) {
         *Mapped = (ULONG)(Length >> BLOCK_BITS);
         if (Lbn != -1 && Length > 0) {
-            *Block = (ULONG)(Lbn >> BLOCK_BITS);
+            *Block = (ULONGLONG)(Lbn >> BLOCK_BITS);
         } else {
             *Block = 0;
         }
@@ -1116,11 +1117,17 @@ Ext2InitializeZone(
 
     ULONG       Start = 0;
     ULONG       End;
-    ULONG       Block;
+    ULONGLONG   Block;
     ULONG       Mapped;
 
     Ext2ClearAllExtents(&Mcb->Extents);
     Ext2ClearAllExtents(&Mcb->MetaExts);
+
+    /* LARGE_MCB can only store 32 bit block numbers, so don't cache extents
+       on larger volumes, Ext2BuildExtents will map the blocks every time */
+    if (TOTAL_BLOCKS > 0xFFFFFFFF) {
+        return STATUS_SUCCESS;
+    }
 
     ASSERT(Mcb != NULL);
     End = (ULONG)((Mcb->Inode.i_size + BLOCK_SIZE - 1) >> BLOCK_BITS);
@@ -1130,27 +1137,15 @@ Ext2InitializeZone(
         Block = Mapped = 0;
 
         /* mapping file offset to ext2 block */
-        if (INODE_HAS_EXTENT(&Mcb->Inode)) {
-            Status = Ext2MapExtent(
-                         IrpContext,
-                         Vcb,
-                         Mcb,
-                         Start,
-                         FALSE,
-                         &Block,
-                         &Mapped
-                     );
-        } else {
-            Status = Ext2MapIndirect(
-                         IrpContext,
-                         Vcb,
-                         Mcb,
-                         Start,
-                         FALSE,
-                         &Block,
-                         &Mapped
-                     );
-        }
+        Status = Ext2BlockMap(
+                     IrpContext,
+                     Vcb,
+                     Mcb,
+                     Start,
+                     FALSE,
+                     &Block,
+                     &Mapped
+                 );
 
         if (!NT_SUCCESS(Status)) {
             goto errorout;
@@ -1170,7 +1165,7 @@ Ext2InitializeZone(
                 Status = STATUS_INSUFFICIENT_RESOURCES;
                 goto errorout;
             }
-            DEBUG(DL_MAP, ("Ext2InitializeZone %wZ: Block = %xh Mapped = %xh\n",
+            DEBUG(DL_MAP, ("Ext2InitializeZone %wZ: Block = %I64xh Mapped = %xh\n",
                            &Mcb->FullName, Block, Mapped));
         }
 
@@ -1206,6 +1201,7 @@ Ext2BuildExtents(
     ULONG       Total = 0;
 
     LONGLONG    Lba = 0;
+    LONGLONG    Remain = 0;
     NTSTATUS    Status = STATUS_SUCCESS;
 
     PEXT2_EXTENT  Extent = NULL;
@@ -1235,7 +1231,7 @@ Ext2BuildExtents(
 
         ULONG   Mapped = 0;
         ULONG   Length = 0;
-        ULONG   Block = 0;
+        ULONGLONG Block = 0;
 
         BOOLEAN rc = FALSE;
 
@@ -1289,9 +1285,11 @@ Ext2BuildExtents(
 
         /* calculate i/o extent */
         Lba = ((LONGLONG)Block << BLOCK_BITS) + Offset - ((LONGLONG)Start << BLOCK_BITS);
-        Length = (ULONG)(((LONGLONG)(Start + Mapped) << BLOCK_BITS) - Offset);
-        if (Length > Size) {
+        Remain = (((LONGLONG)Start + Mapped) << BLOCK_BITS) - Offset;
+        if (Remain > Size) {
             Length = Size;
+        } else {
+            Length = (ULONG)Remain;
         }
 
         if (0 == Length) {
@@ -1304,9 +1302,11 @@ Ext2BuildExtents(
 
         if (Block != 0) {
 
-            if (List && List->Lba + List->Length == Lba) {
+            if (List && List->Lba + List->Length == Lba &&
+                List->Offset + List->Length == Total) {
 
-                /* it's continuous upon previous Extent */
+                /* it's continuous upon previous Extent, both on the disk
+                   and in the file, there is no hole between them */
                 List->Length += Length;
 
             } else {
@@ -2304,6 +2304,18 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
             SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
         }
 
+        /* Mount the volume RO if we can't casefold names in its encoding */
+        if (FlagOn(sb->s_feature_incompat, EXT4_FEATURE_INCOMPAT_CASEFOLD) &&
+            !ext4_encoding_supported(sb)) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+        }
+
+        /* Mount the volume RO if it has more than 2^32 blocks (16 TiB with
+           4K blocks), since blocks are allocated and freed as 32 bit numbers */
+        if (ext3_blocks_count(sb) > 0xFFFFFFFF) {
+            SetLongFlag(Vcb->Flags, VCB_RO_COMPAT_READ_ONLY);
+        }
+
         /* Recognize the filesystem as Ext3fs if it supports journalling */
         if (IsFlagOn(sb->s_feature_compat, EXT4_FEATURE_COMPAT_HAS_JOURNAL)) {
             Vcb->IsExt3fs = TRUE;
@@ -2574,6 +2586,16 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         }
         Vcb->sbi.s_def_hash_version = sb->s_def_hash_version;
 
+        /*
+         * The directory hash treats the characters of a name as signed or
+         * unsigned depending on the machine that created the filesystem.
+         */
+        if (IsFlagOn(sb->s_flags, EXT2_FLAGS_UNSIGNED_HASH)) {
+            Vcb->sbi.s_hash_unsigned = 3;
+        } else {
+            Vcb->sbi.s_hash_unsigned = 0;
+        }
+
         if (le32_to_cpu(sb->s_rev_level) == EXT3_GOOD_OLD_REV &&
                 (EXT3_HAS_COMPAT_FEATURE(&Vcb->sb, ~0U) ||
                  EXT3_HAS_RO_COMPAT_FEATURE(&Vcb->sb, ~0U) ||
@@ -2625,8 +2647,8 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
 
             ASSERT(BLOCK_BITS == Ext2Log2(BLOCK_SIZE));
 
-            Vcb->sbi.s_groups_count = (ULONG)(ext3_blocks_count(sb) - sb->s_first_data_block +
-                                              sb->s_blocks_per_group - 1) / sb->s_blocks_per_group;
+            Vcb->sbi.s_groups_count = (ULONG)((ext3_blocks_count(sb) - sb->s_first_data_block +
+                                               sb->s_blocks_per_group - 1) / sb->s_blocks_per_group);
 
             Vcb->max_data_blocks = 0;
             for (i = 0; i < EXT2_BLOCK_TYPES; i++) {
