@@ -50,6 +50,14 @@ Changes to the source code in git after latest release
     - The fields s_wtime and s_wtime_hi in the superblock will be
       updated with the current time at shutdown.
 
+    Service:
+
+    - Ext2Srv assigns a drive letter to ext2/3/4 volumes when Windows
+      starts and when a disk is connected. Before this Ext2Mgr had to be
+      running. It can be turned off with the global setting "Assign
+      drive letter automatically" in Ext2Mgr, settings saved for a
+      volume override the global one.
+
     Application:
 
     - If an on disk filesystem contains new ext4 features that is
