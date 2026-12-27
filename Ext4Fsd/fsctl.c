@@ -170,7 +170,7 @@ Ext2LockVolume (IN PEXT2_IRP_CONTEXT IrpContext)
         IrpSp = IoGetCurrentIrpStackLocation(IrpContext->Irp);
 
 #if (_WIN32_WINNT >= 0x0500)
-        CcWaitForCurrentLazyWriterActivity();
+        Ext2WaitForLazyWriter(Vcb);
 #endif
         ExAcquireResourceExclusiveLite(
             &Vcb->MainResource,

@@ -296,6 +296,21 @@ Ext2DropBH(IN PEXT2_VCB Vcb)
     ClearFlag(Vcb->Flags, VCB_BEING_DROPPED);
 }
 
+/* Wait for the lazy writer without deadlock: it could be waiting for a group
+   desc block, and these stay pinned until they are dropped. */
+VOID
+Ext2WaitForLazyWriter(IN PEXT2_VCB Vcb)
+{
+    ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
+    __try {
+        Ext2DropBH(Vcb);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+    }
+
+    CcWaitForCurrentLazyWriterActivity();
+}
+
 NTSTATUS
 Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
 {

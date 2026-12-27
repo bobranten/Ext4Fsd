@@ -159,7 +159,7 @@ Ext2PnpQueryRemove (
 
     __try {
 
-        CcWaitForCurrentLazyWriterActivity();
+        Ext2WaitForLazyWriter(Vcb);
 
         VcbAcquired = ExAcquireResourceExclusiveLite(
                           &Vcb->MainResource, TRUE );
@@ -252,7 +252,7 @@ Ext2PnpRemove (
 
         DEBUG(DL_PNP, ("Ext2PnpRemove by Ext2Pnp ...\n"));
 
-        CcWaitForCurrentLazyWriterActivity();
+        Ext2WaitForLazyWriter(Vcb);
         ExAcquireResourceExclusiveLite(
             &Vcb->MainResource,  TRUE );
         Status = Ext2LockVcb(Vcb, IrpContext->FileObject);
@@ -329,7 +329,7 @@ Ext2PnpSurpriseRemove (
 
         DEBUG(DL_PNP, ("Ext2PnpSupriseRemove by Ext2Pnp ...\n"));
 
-        CcWaitForCurrentLazyWriterActivity();
+        Ext2WaitForLazyWriter(Vcb);
         ExAcquireResourceExclusiveLite(
             &Vcb->MainResource,  TRUE );
 
