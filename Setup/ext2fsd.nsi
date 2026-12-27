@@ -69,6 +69,35 @@ OutFile "${PROJECTNAME}-setup.exe"
 
 RequestExecutionLevel admin
 
+; chkdsk.exe loads uraw.dll for all volumes that Windows doesn't know, so other
+; programs can install a file with this name too. It is only ours if it is
+; identical to the uext4.dll that was installed together with it.
+; input: $0 = the system directory, output: $1 = 1 if uraw.dll is ours, else 0
+!macro IS_URAW_OURS un
+Function ${un}IsUrawOurs
+    StrCpy $1 0
+    ClearErrors
+    FileOpen $2 "$0\uraw.dll" r
+    IfErrors done
+    FileOpen $3 "$0\uext4.dll" r
+    IfErrors close
+    next:
+        ; both are empty at the end of the files
+        FileReadByte $2 $4
+        FileReadByte $3 $5
+        StrCmp $4 $5 0 differ
+        StrCmp $4 "" 0 next
+    StrCpy $1 1
+    differ:
+    FileClose $3
+    close:
+    FileClose $2
+    done:
+FunctionEnd
+!macroend
+!insertmacro IS_URAW_OURS ""
+!insertmacro IS_URAW_OURS "un."
+
 Function .onInit
     SetShellVarContext all
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
@@ -103,10 +132,16 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     File "${SYSPATH_X64}\${DRIVERNAME}.sys"
     ; the library for format.com and chkdsk.exe, "format X: /fs:ext4" and
     ; "chkdsk X:" load these. chkdsk uses uraw.dll and needs e2fsck.exe.
+    ; a uraw.dll from another program is kept, this must be checked before
+    ; uext4.dll is replaced.
+    StrCpy $0 "$WINDIR\sysnative"
+    Call IsUrawOurs
     SetOutPath "$WINDIR\sysnative"
     File /oname=uext2.dll "${FMTPATH_X64}\uext.dll"
     File /oname=uext3.dll "${FMTPATH_X64}\uext.dll"
     File /oname=uext4.dll "${FMTPATH_X64}\uext.dll"
+    StrCmp $1 1 +2
+    IfFileExists "$WINDIR\sysnative\uraw.dll" +2
     File /oname=uraw.dll "${FMTPATH_X64}\uext.dll"
     File "${FCKPATH_X64}\e2fsck.exe"
     SetOutPath $INSTDIR
@@ -121,10 +156,16 @@ else:
     File "${SYSPATH_X86}\${DRIVERNAME}.sys"
     ; the library for format.com and chkdsk.exe, "format X: /fs:ext4" and
     ; "chkdsk X:" load these. chkdsk uses uraw.dll and needs e2fsck.exe.
+    ; a uraw.dll from another program is kept, this must be checked before
+    ; uext4.dll is replaced.
+    StrCpy $0 "$SYSDIR"
+    Call IsUrawOurs
     SetOutPath "$SYSDIR"
     File /oname=uext2.dll "${FMTPATH_X86}\uext.dll"
     File /oname=uext3.dll "${FMTPATH_X86}\uext.dll"
     File /oname=uext4.dll "${FMTPATH_X86}\uext.dll"
+    StrCmp $1 1 +2
+    IfFileExists "$SYSDIR\uraw.dll" +2
     File /oname=uraw.dll "${FMTPATH_X86}\uext.dll"
     File "${FCKPATH_X86}\e2fsck.exe"
     SetOutPath $INSTDIR
@@ -206,20 +247,26 @@ IfFileExists $WINDIR\SysWOW64\*.* 0 else
     ExecWait '"$WINDIR\sysnative\rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X64A}.dll"
     Delete $INSTDIR\${VCDLL_X64B}.dll"
+    StrCpy $0 "$WINDIR\sysnative"
+    Call un.IsUrawOurs
+    StrCmp $1 1 0 +2
+    Delete "$WINDIR\sysnative\uraw.dll"
     Delete "$WINDIR\sysnative\uext2.dll"
     Delete "$WINDIR\sysnative\uext3.dll"
     Delete "$WINDIR\sysnative\uext4.dll"
-    Delete "$WINDIR\sysnative\uraw.dll"
     Delete "$WINDIR\sysnative\e2fsck.exe"
     Goto endif
 else:
     ; 32-bit
     ExecWait '"rundll32.exe" setupapi.dll,InstallHinfSection DefaultUninstall 132 $INSTDIR\${DRIVERNAME}.inf'
     Delete $INSTDIR\${VCDLL_X86}.dll"
+    StrCpy $0 "$SYSDIR"
+    Call un.IsUrawOurs
+    StrCmp $1 1 0 +2
+    Delete "$SYSDIR\uraw.dll"
     Delete "$SYSDIR\uext2.dll"
     Delete "$SYSDIR\uext3.dll"
     Delete "$SYSDIR\uext4.dll"
-    Delete "$SYSDIR\uraw.dll"
     Delete "$SYSDIR\e2fsck.exe"
 endif:
 
