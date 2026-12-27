@@ -28,7 +28,7 @@ Ext2MapExtent(
     IN PEXT2_MCB            Mcb,
     IN ULONG                Index,
     IN BOOLEAN              Alloc,
-    OUT PULONG              Block,
+    OUT PULONGLONG          Block,
     OUT PULONG              Number
 )
 {
@@ -95,7 +95,7 @@ Ext2MapExtent(
     if (Number)
         *Number = rc ? rc : 1;
     if (Block)
-        *Block = (ULONG)bh_got.b_blocknr;
+        *Block = bh_got.b_blocknr;
 
     return STATUS_SUCCESS;
 }

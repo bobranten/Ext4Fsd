@@ -233,7 +233,8 @@ struct buffer_head *ext3_bread(struct ext2_icb *icb, struct inode *inode,
 {
     struct buffer_head * bh = NULL;
     NTSTATUS    status = STATUS_SUCCESS;
-    ULONG       lbn = 0, num = 0;
+    ULONGLONG   lbn = 0;
+    ULONG       num = 0;
 
     PEXT2_MCB   Mcb = CONTAINING_RECORD(inode, EXT2_MCB, Inode);
 
@@ -251,9 +252,11 @@ struct buffer_head *ext3_bread(struct ext2_icb *icb, struct inode *inode,
                                Mcb, block, FALSE,
                                &lbn, &num);
     } else {
+        ULONG   blk = 0;
         status = Ext2MapIndirect(icb, inode->i_sb->s_priv,
                                  Mcb, block, FALSE,
-                                 &lbn, &num);
+                                 &blk, &num);
+        lbn = blk;
     }
 
     if (!NT_SUCCESS(status)) {
