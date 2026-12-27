@@ -1,6 +1,7 @@
 .vs/
 Debug/
 Release/
+Ext2Fsck/build/
 *.vcxproj.user
 Ext2Fsd-setup.exe
 */cab/
