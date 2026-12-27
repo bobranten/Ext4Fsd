@@ -819,8 +819,8 @@ errorout:
     return Status;
 }
 
-NTSTATUS
-Ext2MapIndirect(
+static NTSTATUS
+Ext2MapIndirectLocked(
     IN PEXT2_IRP_CONTEXT    IrpContext,
     IN PEXT2_VCB            Vcb,
     IN PEXT2_MCB            Mcb,
@@ -928,8 +928,8 @@ errorout:
     return Status;
 }
 
-NTSTATUS
-Ext2ExpandIndirect(
+static NTSTATUS
+Ext2ExpandIndirectLocked(
     PEXT2_IRP_CONTEXT IrpContext,
     PEXT2_VCB         Vcb,
     PEXT2_MCB         Mcb,
@@ -1075,8 +1075,8 @@ errorout:
     return Status;
 }
 
-NTSTATUS
-Ext2TruncateIndirect(
+static NTSTATUS
+Ext2TruncateIndirectLocked(
     PEXT2_IRP_CONTEXT IrpContext,
     PEXT2_VCB         Vcb,
     PEXT2_MCB         Mcb,
@@ -1154,6 +1154,79 @@ errorout:
     if (Mcb->Inode.i_size > (loff_t)(Size->QuadPart))
         Mcb->Inode.i_size = (loff_t)(Size->QuadPart);
     Ext2SaveInode(IrpContext, Vcb, &Mcb->Inode);
+
+    return Status;
+}
+
+/*
+ * The index blocks are pinned without a buffer head while they are walked, so
+ * keep Ext2FlushVcb away.
+ */
+
+NTSTATUS
+Ext2MapIndirect(
+    IN PEXT2_IRP_CONTEXT    IrpContext,
+    IN PEXT2_VCB            Vcb,
+    IN PEXT2_MCB            Mcb,
+    IN ULONG                Index,
+    IN BOOLEAN              bAlloc,
+    OUT PULONG              pBlock,
+    OUT PULONG              Number
+)
+{
+    NTSTATUS Status;
+
+    ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
+    __try {
+        Status = Ext2MapIndirectLocked(IrpContext, Vcb, Mcb,
+                                       Index, bAlloc, pBlock, Number);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->BhPinLock);
+    }
+
+    return Status;
+}
+
+NTSTATUS
+Ext2ExpandIndirect(
+    PEXT2_IRP_CONTEXT IrpContext,
+    PEXT2_VCB         Vcb,
+    PEXT2_MCB         Mcb,
+    ULONG             Start,
+    ULONG             End,
+    PLARGE_INTEGER    Size
+)
+{
+    NTSTATUS Status;
+
+    ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
+    __try {
+        Status = Ext2ExpandIndirectLocked(IrpContext, Vcb, Mcb,
+                                          Start, End, Size);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->BhPinLock);
+    }
+
+    return Status;
+}
+
+NTSTATUS
+Ext2TruncateIndirect(
+    PEXT2_IRP_CONTEXT IrpContext,
+    PEXT2_VCB         Vcb,
+    PEXT2_MCB         Mcb,
+    PLARGE_INTEGER    Size
+)
+{
+    NTSTATUS Status;
+
+    ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
+    __try {
+        Status = Ext2TruncateIndirectLocked(IrpContext, Vcb, Mcb,
+                                            Size);
+    } __finally {
+        ExReleaseResourceLite(&Vcb->BhPinLock);
+    }
 
     return Status;
 }

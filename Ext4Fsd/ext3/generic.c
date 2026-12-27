@@ -171,6 +171,7 @@ Ext2LoadGroupBH(IN PEXT2_VCB Vcb)
 
     __try {
 
+        ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
         ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
         ASSERT (NULL != sbi->s_gd);
 
@@ -192,6 +193,7 @@ Ext2LoadGroupBH(IN PEXT2_VCB Vcb)
     } __finally {
 
         ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+        ExReleaseResourceLite(&Vcb->BhPinLock);
     }
 
     return rc;
@@ -208,6 +210,7 @@ Ext2LoadGroup(IN PEXT2_VCB Vcb)
 
     __try {
 
+        ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
         ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
 
         if (NULL == sbi->s_gd) {
@@ -251,6 +254,7 @@ Ext2LoadGroup(IN PEXT2_VCB Vcb)
             Ext2PutGroup(Vcb);
 
         ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+        ExReleaseResourceLite(&Vcb->BhPinLock);
     }
 
     return rc;
@@ -292,13 +296,15 @@ Ext2DropBH(IN PEXT2_VCB Vcb)
     ClearFlag(Vcb->Flags, VCB_BEING_DROPPED);
 }
 
-VOID
+NTSTATUS
 Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
 {
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS        Status = STATUS_SUCCESS;
     ULONG len;
 
     if (e.QuadPart <= s.QuadPart)
-        return;
+        return Status;
 
     /* loop per 2G */
     while (s.QuadPart < e.QuadPart) {
@@ -307,27 +313,38 @@ Ext2FlushRange(IN PEXT2_VCB Vcb, LARGE_INTEGER s, LARGE_INTEGER e)
         } else {
             len = (ULONG) (e.QuadPart - s.QuadPart);
         }
-        CcFlushCache(&Vcb->SectionObject, &s, len, NULL);
+        CcFlushCache(&Vcb->SectionObject, &s, len, &IoStatus);
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(IoStatus.Status))
+            Status = IoStatus.Status;
         s.QuadPart += len;
     }
+
+    return Status;
 }
 
 NTSTATUS
 Ext2FlushVcb(IN PEXT2_VCB Vcb)
 {
-    LARGE_INTEGER        s = {0}, o;
+    LARGE_INTEGER        s = {0}, o, e;
     struct ext4_sb_info *sbi = &Vcb->sbi;
     struct rb_node      *node;
     struct buffer_head  *bh;
+    IO_STATUS_BLOCK      IoStatus;
+    NTSTATUS             Status = STATUS_SUCCESS, rc;
 
     if (!IsFlagOn(Vcb->Flags, VCB_GD_LOADED)) {
-        CcFlushCache(&Vcb->SectionObject, NULL, 0, NULL);
+        CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
+        Status = IoStatus.Status;
         goto errorout;
     }
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->MainResource));
 
     __try {
+
+        /* wait until no block is pinned without being in bd_bh_root: it would
+           not be skipped below, and flushing a pinned block could deadlock */
+        ExAcquireResourceExclusiveLite(&Vcb->BhPinLock, TRUE);
 
         /* acqurie gd block */
         ExAcquireResourceExclusiveLite(&Vcb->sbi.s_gd_lock, TRUE);
@@ -346,32 +363,36 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
             bh = container_of(node, struct buffer_head, b_rb_node);
             node = rb_next(node);
 
-            o.QuadPart = bh->b_blocknr << BLOCK_BITS;
-            ASSERT(o.QuadPart >= s.QuadPart);
-
-            if (o.QuadPart == s.QuadPart) {
-                s.QuadPart = s.QuadPart + bh->b_size;
-                continue;
-            }
+            /* skip whole pages, since the cache manager pins whole pages */
+            o.QuadPart = (LONGLONG)(bh->b_blocknr << BLOCK_BITS);
+            e.QuadPart = (o.QuadPart + bh->b_size + PAGE_SIZE - 1) &
+                         ~((LONGLONG)PAGE_SIZE - 1);
+            o.QuadPart &= ~((LONGLONG)PAGE_SIZE - 1);
 
             if (o.QuadPart > s.QuadPart) {
-                Ext2FlushRange(Vcb, s, o);
-                s.QuadPart = (bh->b_blocknr << BLOCK_BITS) + bh->b_size;
-                continue;
+                rc = Ext2FlushRange(Vcb, s, o);
+                if (NT_SUCCESS(Status))
+                    Status = rc;
             }
+
+            if (e.QuadPart > s.QuadPart)
+                s = e;
         }
 
         o = Vcb->PartitionInformation.PartitionLength;
-        Ext2FlushRange(Vcb, s, o);
+        rc = Ext2FlushRange(Vcb, s, o);
+        if (NT_SUCCESS(Status))
+            Status = rc;
 
     } __finally {
 
         ExReleaseResourceLite(&Vcb->bd.bd_bh_lock);
         ExReleaseResourceLite(&Vcb->sbi.s_gd_lock);
+        ExReleaseResourceLite(&Vcb->BhPinLock);
     }
 
 errorout:
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 BOOLEAN
@@ -1259,38 +1280,52 @@ Again:
             Length = BLOCKS_PER_GROUP;
         }
 
-        /* read and initialize bitmap */
-        if (!CcPinRead( Vcb->Volume,
-                        &Offset,
-                        Vcb->BlockSize,
-                        PIN_WAIT,
-                        &BitmapBcb,
-                        &BitmapCache ) ) {
+        ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
 
-            DEBUG(DL_ERR, ("Ext2FreeBlock: failed to PinLock bitmap block %xh.\n",
-                           bitmap_blk));
-            Status = STATUS_CANT_WAIT;
-            DbgBreak();
+        __try {
+
+            /* read and initialize bitmap */
+            if (!CcPinRead( Vcb->Volume,
+                            &Offset,
+                            Vcb->BlockSize,
+                            PIN_WAIT,
+                            &BitmapBcb,
+                            &BitmapCache ) ) {
+
+                DEBUG(DL_ERR, ("Ext2FreeBlock: failed to PinLock bitmap block %xh.\n",
+                               bitmap_blk));
+                Status = STATUS_CANT_WAIT;
+                DbgBreak();
+                __leave;
+            }
+
+            /* clear usused bits */
+            RtlInitializeBitMap(&BlockBitmap, BitmapCache, Length);
+            Count = min(Length - Index, Number);
+            RtlClearBits(&BlockBitmap, Index, Count);
+
+            /* update group description table */
+            ext4_free_blks_set(sb, gd, RtlNumberOfClearBits(&BlockBitmap));
+
+            bh.b_data = BitmapCache;
+            ext4_block_bitmap_csum_set(sb, Group, gd, &bh);
+
+            /* indict the cache range is dirty */
+            CcSetDirtyPinnedData(BitmapBcb, NULL );
+            Ext2AddVcbExtent(Vcb, Offset.QuadPart, (LONGLONG)Vcb->BlockSize);
+            CcUnpinData(BitmapBcb);
+            BitmapBcb = NULL;
+            BitmapCache = NULL;
+            Status = STATUS_SUCCESS;
+
+        } __finally {
+            ExReleaseResourceLite(&Vcb->BhPinLock);
+        }
+
+        if (!NT_SUCCESS(Status)) {
             goto errorout;
         }
 
-        /* clear usused bits */
-        RtlInitializeBitMap(&BlockBitmap, BitmapCache, Length);
-        Count = min(Length - Index, Number);
-        RtlClearBits(&BlockBitmap, Index, Count);
-
-        /* update group description table */
-        ext4_free_blks_set(sb, gd, RtlNumberOfClearBits(&BlockBitmap));
-
-        bh.b_data = BitmapCache;
-        ext4_block_bitmap_csum_set(sb, Group, gd, &bh);
-
-        /* indict the cache range is dirty */
-        CcSetDirtyPinnedData(BitmapBcb, NULL );
-        Ext2AddVcbExtent(Vcb, Offset.QuadPart, (LONGLONG)Vcb->BlockSize);
-        CcUnpinData(BitmapBcb);
-        BitmapBcb = NULL;
-        BitmapCache = NULL;
         Ext2SaveGroup(IrpContext, Vcb, Group);
 
         /* remove dirty MCB to prevent Volume's lazy writing. */
@@ -2874,6 +2909,10 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
         return NULL;
     }
 
+    /* Ext2FlushVcb drops the group desc blocks with this lock held */
+    ExAcquireResourceSharedLite(&vcb->BhPinLock, TRUE);
+    ExAcquireResourceExclusiveLite(&sbi->s_gd_lock, TRUE);
+
     __try {
 
         group = block_group >> EXT4_DESC_PER_BLOCK_BITS(sb);
@@ -2897,7 +2936,8 @@ struct ext4_group_desc * ext4_get_group_desc(struct super_block *sb,
             *bh = sbi->s_gd[group].bh;
         }
     } __finally {
-        /* do cleanup */
+        ExReleaseResourceLite(&sbi->s_gd_lock);
+        ExReleaseResourceLite(&vcb->BhPinLock);
     }
 
     return desc;

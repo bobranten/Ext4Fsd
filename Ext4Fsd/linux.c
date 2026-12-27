@@ -645,63 +645,72 @@ get_block_bh_pin(
     bh->b_size = size;
     bh->b_data = NULL;
 
+    /* this block can't be seen by Ext2FlushVcb until it's in bd_bh_root */
+    ExAcquireResourceSharedLite(&Vcb->BhPinLock, TRUE);
+
+    __try {
+
 again:
 
-    offset.QuadPart = (s64) bh->b_blocknr;
-    offset.QuadPart <<= BLOCK_BITS;
+        offset.QuadPart = (s64) bh->b_blocknr;
+        offset.QuadPart <<= BLOCK_BITS;
 
-    if (zero) {
-        if (!CcPreparePinWrite(Vcb->Volume,
+        if (zero) {
+            if (!CcPreparePinWrite(Vcb->Volume,
+                                &offset,
+                                bh->b_size,
+                                FALSE,
+                                PIN_WAIT,
+                                &bh->b_bcb,
+                                &bh->b_data)) {
+                Ext2Sleep(100);
+                goto again;
+            }
+        } else {
+            if (!CcPinRead( Vcb->Volume,
                             &offset,
                             bh->b_size,
-                            FALSE,
                             PIN_WAIT,
                             &bh->b_bcb,
                             &bh->b_data)) {
-            Ext2Sleep(100);
-            goto again;
+                Ext2Sleep(100);
+                goto again;
+            }
+            set_buffer_uptodate(bh);
         }
-    } else {
-        if (!CcPinRead( Vcb->Volume,
-                        &offset,
-                        bh->b_size,
-                        PIN_WAIT,
-                        &bh->b_bcb,
-                        &bh->b_data)) {
-            Ext2Sleep(100);
-            goto again;
+
+        if (bh->b_bcb)
+            CcSetBcbOwnerPointer(bh->b_bcb, (PVOID)((ERESOURCE_THREAD)bh | 0x3));
+
+        if (!bh->b_data) {
+            free_buffer_head(bh);
+            bh = NULL;
+            __leave;
         }
-        set_buffer_uptodate(bh);
-    }
+        get_bh(bh);
 
-    if (bh->b_bcb)
-        CcSetBcbOwnerPointer(bh->b_bcb, (PVOID)((ERESOURCE_THREAD)bh | 0x3));
+        DEBUG(DL_BH, ("getblk: Vcb=%p bhcount=%u block=%u bh=%p ptr=%p.\n",
+                      Vcb, atomic_read(&g_jbh.bh_count), block, bh, bh->b_data));
 
-    if (!bh->b_data) {
-        free_buffer_head(bh);
-        bh = NULL;
-        goto errorout;
-    }
-    get_bh(bh);
-
-    DEBUG(DL_BH, ("getblk: Vcb=%p bhcount=%u block=%u bh=%p ptr=%p.\n",
-                  Vcb, atomic_read(&g_jbh.bh_count), block, bh, bh->b_data));
-
-    ExAcquireResourceExclusiveLite(&bdev->bd_bh_lock, TRUE);
-    /* do search again here */
-    tbh = buffer_head_search(bdev, block);
-    if (tbh) {
-        get_bh(tbh);
-        free_buffer_head(bh);
-        bh = tbh;
-        RemoveEntryList(&bh->b_link);
-        InitializeListHead(&bh->b_link);
+        ExAcquireResourceExclusiveLite(&bdev->bd_bh_lock, TRUE);
+        /* do search again here */
+        tbh = buffer_head_search(bdev, block);
+        if (tbh) {
+            get_bh(tbh);
+            free_buffer_head(bh);
+            bh = tbh;
+            RemoveEntryList(&bh->b_link);
+            InitializeListHead(&bh->b_link);
+            ExReleaseResourceLite(&bdev->bd_bh_lock);
+            __leave;
+        } else {
+            buffer_head_insert(bdev, bh);
+        }
         ExReleaseResourceLite(&bdev->bd_bh_lock);
-        goto errorout;
-    } else {
-        buffer_head_insert(bdev, bh);
+
+    } __finally {
+        ExReleaseResourceLite(&Vcb->BhPinLock);
     }
-    ExReleaseResourceLite(&bdev->bd_bh_lock);
 
     /* we get it */
 errorout:

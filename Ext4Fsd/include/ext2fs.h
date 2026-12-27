@@ -629,6 +629,11 @@ typedef struct _EXT2_VCB {
     // Resource for metadata (block)
     ERESOURCE                   MetaBlock;
 
+    // Held shared while a metadata block is pinned without being in
+    // bd.bd_bh_root, held exclusive while the metadata is being flushed.
+    // Must be acquired before sbi.s_gd_lock and bd.bd_bh_lock.
+    ERESOURCE                   BhPinLock;
+
     // Resource for Mcb (Meta data control block)
     ERESOURCE                   McbLock;
 

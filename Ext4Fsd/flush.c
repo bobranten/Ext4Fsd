@@ -109,7 +109,7 @@ Ext2FlushFiles(
     IN BOOLEAN              bShutDown
 )
 {
-    IO_STATUS_BLOCK    IoStatus;
+    NTSTATUS        Status = STATUS_SUCCESS, rc;
 
     PEXT2_FCB       Fcb;
     PLIST_ENTRY     ListEntry;
@@ -117,8 +117,6 @@ Ext2FlushFiles(
     if (IsVcbReadOnly(Vcb)) {
         return STATUS_SUCCESS;
     }
-
-    IoStatus.Status = STATUS_SUCCESS;
 
     DEBUG(DL_INF, ( "Flushing Files ...\n"));
 
@@ -130,11 +128,15 @@ Ext2FlushFiles(
         Fcb = CONTAINING_RECORD(ListEntry, EXT2_FCB, Next);
         ExAcquireResourceExclusiveLite(
             &Fcb->MainResource, TRUE);
-        Ext2FlushFile(IrpContext, Fcb, NULL);
+        rc = Ext2FlushFile(IrpContext, Fcb, NULL);
         ExReleaseResourceLite(&Fcb->MainResource);
+
+        /* go on with the other files, but report the first error */
+        if (NT_SUCCESS(Status) && !NT_SUCCESS(rc) && rc != STATUS_FILE_DELETED)
+            Status = rc;
     }
 
-    return IoStatus.Status;
+    return Status;
 }
 
 NTSTATUS
@@ -153,7 +155,10 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
 
     PDEVICE_OBJECT          DeviceObject = NULL;
 
+    NTSTATUS                VolumeStatus;
+
     BOOLEAN                 MainResourceAcquired = FALSE;
+    BOOLEAN                 VcbResourceAcquired = FALSE;
 
     __try {
 
@@ -206,13 +211,12 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
 
             Ext2VerifyVcb(IrpContext, Vcb);
             Status = Ext2FlushFiles(IrpContext, (PEXT2_VCB)(FcbOrVcb), FALSE);
+
+            /* flush the metadata too, even if a file could not be flushed */
+            VolumeStatus = Ext2FlushVolume(IrpContext, (PEXT2_VCB)(FcbOrVcb), FALSE);
             if (NT_SUCCESS(Status)) {
-                __leave;
+                Status = VolumeStatus;
             }
-
-            /* TO INVESTIGATE: Ext2FlushFiles will always return STATUS_SUCCESS so Ext2FlushVolume will never be called? */
-
-            Status = Ext2FlushVolume(IrpContext, (PEXT2_VCB)(FcbOrVcb), FALSE);
 
             if (NT_SUCCESS(Status) && IsFlagOn(Vcb->Volume->Flags, FO_FILE_MODIFIED)) {
                 ClearFlag(Vcb->Volume->Flags, FO_FILE_MODIFIED);
@@ -228,6 +232,20 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
                     Fcb->Mcb->FileAttr |= FILE_ATTRIBUTE_ARCHIVE;
                     ClearFlag(FileObject->Flags, FO_FILE_MODIFIED);
                 }
+
+                /* The data can't be found on the disk without the inode, block
+                   map, bitmaps and group desc. The Vcb lock must be acquired
+                   before any Fcb lock, so release the latter first. */
+                ExReleaseResourceLite(&Fcb->MainResource);
+                MainResourceAcquired = FALSE;
+
+                ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+                VcbResourceAcquired = TRUE;
+                Status = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+
+            } else if (Status == STATUS_FILE_DELETED) {
+                /* there is nothing to be flushed */
+                Status = STATUS_SUCCESS;
             }
         }
 
@@ -240,9 +258,16 @@ Ext2Flush (IN PEXT2_IRP_CONTEXT IrpContext)
             ExReleaseResourceLite(&FcbOrVcb->MainResource);
         }
 
+        if (VcbResourceAcquired) {
+            ExReleaseResourceLite(&Vcb->MainResource);
+        }
+
         if (!IrpContext->ExceptionInProgress) {
 
-            if (Vcb && Irp && IrpSp && !IsVcbReadOnly(Vcb)) {
+            /* don't let the disk driver complete the irp with success if
+               the cached data could not be written */
+            if (NT_SUCCESS(Status) &&
+                Vcb && Irp && IrpSp && !IsVcbReadOnly(Vcb)) {
 
                 // Call the disk driver to flush the physial media.
                 NTSTATUS DriverStatus;
