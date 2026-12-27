@@ -1,5 +1,7 @@
 /*
- * uext.c: lets format.com create ext2, ext3 and ext4 filesystems.
+ * uext.c: lets format.com and VolFormat create ext2, ext3 and ext4 filesystems.
+ *
+ * VolFormat calls the function FormatVolume, see volfmt.h.
  *
  * For "format X: /fs:NAME" Windows loads UNAME.DLL from the system directory
  * and calls its FormatEx function. The same binary is installed as uext2.dll,
@@ -15,6 +17,7 @@
 #include <windows.h>
 #include <string.h>
 #include "volume.h"
+#include "volfmt.h"
 
 /* C++ objects from ulib.dll, only the pointer to the text is used */
 typedef struct _DSTRING {
@@ -90,6 +93,36 @@ BOOL WINAPI FormatEx(PDSTRING Volume, PVOID Message, PFORMAT_OPTIONS Options,
     SetLastError(rc);
 
     return rc == ERROR_SUCCESS;
+}
+
+DWORD WINAPI FormatVolume(const VOLFMT_REQUEST *Request)
+{
+    EXT_FORMAT Format;
+
+    if (Request == NULL || Request->Size < sizeof(VOLFMT_REQUEST) ||
+        Request->Volume == NULL || Request->FileSystem == NULL) {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    memset(&Format, 0, sizeof(Format));
+    if (lstrcmpiW(Request->FileSystem, L"ext2") == 0) {
+        Format.Version = 2;
+    } else if (lstrcmpiW(Request->FileSystem, L"ext3") == 0) {
+        Format.Version = 3;
+    } else if (lstrcmpiW(Request->FileSystem, L"ext4") == 0) {
+        Format.Version = 4;
+    } else {
+        return ERROR_NOT_SUPPORTED;
+    }
+    Format.Volume = Request->Volume;
+    Format.Label = Request->Label;
+    Format.BlockSize = Request->BlockSize;
+    Format.Quick = (Request->Flags & VOLFMT_QUICK) != 0;
+    Format.Force = (Request->Flags & VOLFMT_FORCE) != 0;
+    Format.Progress = Request->Progress;
+    Format.Context = Request->Context;
+
+    return ExtFormatVolume(&Format);
 }
 
 BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved)

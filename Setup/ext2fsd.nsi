@@ -28,6 +28,10 @@ OutFile "${PROJECTNAME}-setup.exe"
 !define MGRPATH_X64 "..\Ext2Mgr\Release\x64"
 !define SRVPATH_X86 "..\Ext2Srv\Release\x86"
 !define SRVPATH_X64 "..\Ext2Srv\Release\x64"
+; VolFormat is downloaded when the installation program runs, if it is missing.
+; Update both lines for a new version, the hash is in VolFormat-setup.exe.sha256.
+!define VOLFORMAT_URL "https://github.com/Alfly-Alyx/VolFormat/releases/download/v1.0/VolFormat-setup.exe"
+!define VOLFORMAT_SHA256 "69f4bf2d9d78a44d8373d0176cd59d85a88006e93077f7fef39a2a2bcd84d0ea"
 !define FMTPATH_X86 "..\Ext2Fmt\Release\x86"
 !define FMTPATH_X64 "..\Ext2Fmt\Release\x64"
 !define SYSPATH_X86 "..\drivers\Release\x86"
@@ -66,6 +70,11 @@ OutFile "${PROJECTNAME}-setup.exe"
 
 RequestExecutionLevel admin
 
+; let the user choose if VolFormat should be installed.
+Page components
+Page instfiles
+UninstPage instfiles
+
 Function .onInit
     SetShellVarContext all
     IfFileExists $WINDIR\SysWOW64\*.* 0 else
@@ -79,6 +88,7 @@ Function .onInit
 FunctionEnd
 
 Section "Driver"
+SectionIn RO
 SetShellVarContext all
 ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}" \
                    "UninstallString"
@@ -162,6 +172,45 @@ ExecWait '"$INSTDIR\Ext2Srv.exe" /installasservice'
 ExecWait '"net.exe" start ${DRIVERNAME}'
 SectionEnd
 
+; a separate program that formats drives with any installed filesystem. The
+; driver works without it, so a failed download is not an error.
+Section "VolFormat (adds a format command to drives in the Explorer)"
+IfFileExists $WINDIR\SysWOW64\*.* 0 view32
+    SetRegView 64
+view32:
+ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\VolFormat" \
+                   "DisplayVersion"
+SetRegView 32
+StrCmp $0 "" 0 register
+
+DetailPrint "Downloading VolFormat..."
+SetOutPath $INSTDIR
+File "volformat.ps1"
+nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile \
+    -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\volformat.ps1" \
+    -Url "${VOLFORMAT_URL}" -Sha256 "${VOLFORMAT_SHA256}" \
+    -Path "$INSTDIR\VolFormat-setup.exe"'
+Pop $0
+Delete "$INSTDIR\volformat.ps1"
+Delete "$INSTDIR\VolFormat-setup.exe"
+StrCmp $0 "0" register
+    DetailPrint "VolFormat was not installed ($0)."
+    Goto done
+
+register:
+; add the filesystems to the list of VolFormat, see Ext2Fmt\volfmt.h.
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext4" "Library" "$WINDIR\System32\uext4.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext4" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext4" "LabelMax" 16
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext3" "Library" "$WINDIR\System32\uext3.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext3" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext3" "LabelMax" 16
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext2" "Library" "$WINDIR\System32\uext2.dll"
+WriteRegStr HKLM "Software\VolFormat\FileSystems\ext2" "BlockSizes" "1024 2048 4096"
+WriteRegDWORD HKLM "Software\VolFormat\FileSystems\ext2" "LabelMax" 16
+done:
+SectionEnd
+
 Function un.onInit
     SetShellVarContext all
 
@@ -231,6 +280,13 @@ Delete $INSTDIR\Uninstall.exe
 
 RMDir $INSTDIR\Documents
 RMDir $INSTDIR
+
+; delete our filesystems from VolFormat, others could have added theirs.
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext2"
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext3"
+DeleteRegKey HKLM "Software\VolFormat\FileSystems\ext4"
+DeleteRegKey /ifempty HKLM "Software\VolFormat\FileSystems"
+DeleteRegKey /ifempty HKLM "Software\VolFormat"
 
 ; delete the reg key for the uninstaller.
 DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PROJECTNAME}"

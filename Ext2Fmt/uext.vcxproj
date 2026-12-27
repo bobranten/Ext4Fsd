@@ -307,6 +307,7 @@
   <ItemGroup>
     <ClInclude Include="mkext.h" />
     <ClInclude Include="volume.h" />
+    <ClInclude Include="volfmt.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="uext.def" />
