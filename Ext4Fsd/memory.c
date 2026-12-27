@@ -682,6 +682,8 @@ Again:
                    " rc=%d Runs=%u\n", Offset, Length, rc,
                    FsRtlNumberOfRunsInLargeMcb(&Vcb->Extents)));
 
+    InterlockedExchange(&Vcb->MetadataDirty, 1);
+
     if (rc) {
         Ext2CheckExtent(&Vcb->Extents, Offset, Offset, Length, TRUE);
     }
@@ -2260,6 +2262,35 @@ static inline BOOLEAN Ext2IsNullUuid (__u8 * uuid)
     return (i >= 16);
 }
 
+/* Check whether the device can be removed without notice. Like fastfat does,
+   respect the removal policy: with "Better performance" the user has to eject
+   the device, so there is no need to flush every time a file is closed. */
+static BOOLEAN
+Ext2IsDeferredFlushDevice(IN PDEVICE_OBJECT TargetDevice)
+{
+    STORAGE_HOTPLUG_INFO    HotplugInfo;
+    ULONG                   Size = sizeof(HotplugInfo);
+    NTSTATUS                Status;
+
+    RtlZeroMemory(&HotplugInfo, sizeof(HotplugInfo));
+    Status = Ext2DiskIoControl(TargetDevice,
+                               IOCTL_STORAGE_GET_HOTPLUG_INFO,
+                               NULL, 0,
+                               &HotplugInfo, &Size);
+
+    if (!NT_SUCCESS(Status) || Size < sizeof(HotplugInfo)) {
+        return FALSE;
+    }
+
+    if (HotplugInfo.WriteCacheEnableOverride) {
+        return FALSE;
+    }
+
+    return (HotplugInfo.MediaRemovable ||
+            HotplugInfo.MediaHotplug ||
+            HotplugInfo.DeviceHotplug);
+}
+
 #define is_power_of_2(x)        ((x) != 0 && (((x) & ((x) - 1)) == 0))
 
 NTSTATUS
@@ -2408,6 +2439,11 @@ Ext2InitializeVcb( IN PEXT2_IRP_CONTEXT IrpContext,
         /* verify device is writable ? */
         if (Ext2IsMediaWriteProtected(IrpContext, TargetDevice)) {
             SetFlag(Vcb->Flags, VCB_WRITE_PROTECTED);
+        }
+
+        /* the device can be unplugged at any time ? */
+        if (Ext2IsDeferredFlushDevice(TargetDevice)) {
+            SetLongFlag(Vcb->Flags, VCB_DEFERRED_FLUSH);
         }
 
         /* initialize UUID and serial number */

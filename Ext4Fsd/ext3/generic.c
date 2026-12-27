@@ -331,6 +331,7 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
     struct buffer_head  *bh;
     IO_STATUS_BLOCK      IoStatus;
     NTSTATUS             Status = STATUS_SUCCESS, rc;
+    BOOLEAN              bSkipped = FALSE;
 
     if (!IsFlagOn(Vcb->Flags, VCB_GD_LOADED)) {
         CcFlushCache(&Vcb->SectionObject, NULL, 0, &IoStatus);
@@ -352,6 +353,9 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
         /* acquire bd lock to avoid bh creation */
         ExAcquireResourceExclusiveLite(&Vcb->bd.bd_bh_lock, TRUE);
 
+        /* must be cleared before flushing, to not miss later changes */
+        InterlockedExchange(&Vcb->MetadataDirty, 0);
+
         /* drop unused bh */
         Ext2DropBH(Vcb);
 
@@ -362,6 +366,7 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
 
             bh = container_of(node, struct buffer_head, b_rb_node);
             node = rb_next(node);
+            bSkipped = TRUE;
 
             /* skip whole pages, since the cache manager pins whole pages */
             o.QuadPart = (LONGLONG)(bh->b_blocknr << BLOCK_BITS);
@@ -383,6 +388,10 @@ Ext2FlushVcb(IN PEXT2_VCB Vcb)
         rc = Ext2FlushRange(Vcb, s, o);
         if (NT_SUCCESS(Status))
             Status = rc;
+
+        /* blocks in use were skipped, or the write failed: try again later */
+        if (bSkipped || !NT_SUCCESS(Status))
+            InterlockedExchange(&Vcb->MetadataDirty, 1);
 
     } __finally {
 

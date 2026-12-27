@@ -302,6 +302,16 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
                                          0,
                                          FALSE );
                 }
+
+            } else if (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) &&
+                       IsFlagOn(FileObject->Flags, FO_FILE_MODIFIED) &&
+                       (Fcb->SectionObject.DataSectionObject != NULL) &&
+                       !IsFlagOn(Fcb->Flags, FCB_DELETE_PENDING) &&
+                       !IsVcbReadOnly(Vcb)) {
+
+                /* the file is still opened by others, but the device could be
+                   removed before the last handle is closed */
+                CcFlushCache(&Fcb->SectionObject, NULL, 0, NULL);
             }
 
             CcUninitializeCacheMap(FileObject, NULL, NULL);
@@ -367,6 +377,30 @@ Ext2Cleanup (IN PEXT2_IRP_CONTEXT IrpContext)
 
         if (FileObject) {
             SetFlag(FileObject->Flags, FO_CLEANUP_COMPLETE);
+        }
+
+        /* The group desc blocks are always pinned, so the lazy writer never
+           writes them. Flush all the metadata now if the device could be
+           removed without notice. Vcb lock must not be acquired after Fcb's. */
+        if (IsFlagOn(Vcb->Flags, VCB_DEFERRED_FLUSH) &&
+            !IsFlagOn(Vcb->Flags, VCB_DEVICE_REMOVED) &&
+            Vcb->MetadataDirty && !IsVcbReadOnly(Vcb)) {
+
+            NTSTATUS FlushStatus;
+
+            if (FcbResourceAcquired) {
+                ExReleaseResourceLite(&Fcb->MainResource);
+                FcbResourceAcquired = FALSE;
+            }
+
+            ExAcquireResourceExclusiveLite(&Vcb->MainResource, TRUE);
+            VcbResourceAcquired = TRUE;
+
+            FlushStatus = Ext2FlushVolume(IrpContext, Vcb, FALSE);
+            if (!NT_SUCCESS(FlushStatus)) {
+                DEBUG(DL_ERR, ( "Ext2Cleanup: failed to flush metadata: %xh\n",
+                                FlushStatus));
+            }
         }
 
     } __finally {

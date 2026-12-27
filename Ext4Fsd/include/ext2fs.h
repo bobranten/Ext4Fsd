@@ -723,6 +723,9 @@ typedef struct _EXT2_VCB {
     // Flags for the volume
     ULONG                       Flags;
 
+    // Metadata was modified since the last Ext2FlushVcb
+    LONG                        MetadataDirty;
+
     // Streaming File Object
     PFILE_OBJECT                Volume;
 
@@ -773,6 +776,7 @@ typedef struct _EXT2_VCB {
 #define VCB_USER_EIDS           0x00000080  /* euid/egid specified by user */
 #define VCB_GD_LOADED           0x00000100  /* group desc loaded */
 
+#define VCB_DEFERRED_FLUSH      0x00000200  /* flush when files are closed */
 #define VCB_BEING_DROPPED       0x00002000
 #define VCB_FORCE_WRITING       0x00004000
 #define VCB_DEVICE_REMOVED      0x00008000
